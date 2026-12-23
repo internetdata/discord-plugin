@@ -1,0 +1,154 @@
+"""The link signing, the decision and the Discord calls behind the verification page."""
+
+import base64
+import hashlib
+import hmac
+import ipaddress
+import os
+import re
+import time
+
+import discord
+import httpx
+from discord.http import handle_message_parameters
+
+# The example's own version, held to CHANGELOG.md's newest by check.sh. The User-Agent names it first.
+VERSION = "1.0.0"
+USER_AGENT = f"internetdata-discord/{VERSION}"
+
+# Each signal a server can refuse, the flags that raise it, and how a message names it.
+SIGNALS = {
+    "vpn": (("is_vpn",), "a VPN"),
+    "tor": (("is_tor",), "Tor"),
+    "relay": (("is_relay",), "a privacy relay"),
+    "proxy": (("is_resproxy", "is_dcproxy", "is_ispproxy", "is_mobproxy", "is_pubproxy"), "a proxy"),
+    "hosting": (("is_hosting",), "a hosting network"),
+}
+
+# A relay (iCloud Private Relay, a browser's built-in proxy) is a privacy feature, not a way round a ban,
+# so it is allowed unless a server refuses it. So is hosting, where cloud desktops connect from.
+DEFAULT_REFUSE = ("vpn", "tor", "proxy")
+
+# TRUST_PROXY takes addresses and ranges, and "loopback" for a proxy on the same machine, as Express does.
+LOOPBACK = {"loopback": [ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("::1/128")]}
+
+# How long a link works once the bot hands it out.
+LINK_TTL_S = 15 * 60
+
+
+def read_settings(env=os.environ):
+    def need(name):
+        value = env.get(name, "").strip()
+        if not value:
+            raise SystemExit(f"{name} is not set")
+        return value
+
+    refuse_env = env.get("INTERNETDATA_REFUSE")
+    refuse = DEFAULT_REFUSE if refuse_env is None else tuple(s.strip() for s in refuse_env.split(",") if s.strip())
+    unknown = [s for s in refuse if s not in SIGNALS]
+    if unknown:
+        raise SystemExit(f"INTERNETDATA_REFUSE names {', '.join(unknown)}; it takes {', '.join(SIGNALS)}")
+    trust = [n.strip() for n in (env.get("TRUST_PROXY", "").strip() or "loopback").split(",") if n.strip()]
+    return {
+        "api_key": env.get("INTERNETDATA_API_KEY", "").strip(),
+        "token": need("DISCORD_TOKEN"),
+        "guild_id": int(need("GUILD_ID")),
+        "role_id": int(need("VERIFIED_ROLE_ID")),
+        "mod_channel_id": int(need("MOD_CHANNEL_ID")),
+        "secret": need("LINK_SECRET"),
+        "public_url": need("PUBLIC_URL").rstrip("/"),
+        "port": int(env.get("PORT", "3000")),
+        "trust_proxy": [network for name in trust for network in LOOPBACK.get(name, [ipaddress.ip_network(name)])],
+        "refuse": refuse,
+    }
+
+
+class NamedTransport(httpx.AsyncBaseTransport):
+    """Names this example ahead of the SDK's own name, which the SDK sets before a transport sees it."""
+
+    def __init__(self, inner=None):
+        self._inner = inner or httpx.AsyncHTTPTransport()
+
+    async def handle_async_request(self, request):
+        request.headers["User-Agent"] = f"{USER_AGENT} {request.headers.get('User-Agent', '')}".strip()
+        return await self._inner.handle_async_request(request)
+
+    async def aclose(self):
+        await self._inner.aclose()
+
+
+def make_link(settings, user_id, now=None):
+    """A link names one member and expires, signed so that nobody verifies someone else."""
+    expires = int((now if now is not None else time.time()) + LINK_TTL_S)
+    return f"{settings['public_url']}/verify?u={user_id}&e={expires}&s={_sign(settings['secret'], user_id, expires)}"
+
+
+def read_link(secret, query, now=None):
+    u, e, s = query.get("u", ""), query.get("e", ""), query.get("s", "")
+    if not re.fullmatch(r"\d{17,20}", u) or not re.fullmatch(r"\d+", e):
+        return None
+    if int(e) < (now if now is not None else time.time()):
+        return None
+    return int(u) if hmac.compare_digest(_sign(secret, u, e), s) else None
+
+
+def _sign(secret, user_id, expires):
+    digest = hmac.new(secret.encode(), f"{user_id}.{expires}".encode(), hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+
+def client_address(peer, forwarded, trusted):
+    """The member's address: the peer, or, when the peer is a proxy TRUST_PROXY names, X-Forwarded-For
+    walked from the right past each such proxy. A member's own copy of the header is never read."""
+    hops = [peer] + [h.strip() for h in reversed((forwarded or "").split(",")) if h.strip()]
+    for hop in hops:
+        try:
+            address = ipaddress.ip_address(hop)
+        except ValueError:
+            return None
+        if not any(address in network for network in trusted):
+            return hop
+    return hops[-1]
+
+
+def decide(result, refuse):
+    """The first refused signal the answer raises. A flag the key doesn't answer is unknown, never
+    clean, and refuses nothing."""
+
+    def raised(signal):
+        return any(getattr(result, flag, None) is True for flag in SIGNALS[signal][0])
+
+    for signal in refuse:
+        if raised(signal):
+            return {"refuse": True, "signal": signal, "label": SIGNALS[signal][1]}
+    return {"refuse": False, "allowed": [s for s in SIGNALS if s not in refuse and raised(s)]}
+
+
+async def settle(http, settings, user_id, result, error):
+    """Grants the role or withholds it, and tells the mod channel either way. The address itself is
+    never posted: moderators see the verdict and the provider, not where the member is."""
+    if result is None:
+        verdict = {"refuse": False, "allowed": []}
+        note = f"verified unchecked: the lookup failed ({getattr(error, 'kind', None) or 'no address'})"
+    else:
+        verdict = decide(result, settings["refuse"])
+        vpn = getattr(result, "vpn", None)
+        provider = f" ({vpn.provider})" if vpn is not None and getattr(vpn, "provider", None) else ""
+        if verdict["refuse"]:
+            note = f"refused: connected through {verdict['label']}{provider if verdict['signal'] == 'vpn' else ''}"
+        elif verdict["allowed"]:
+            through = " and ".join(SIGNALS[s][1] for s in verdict["allowed"])
+            note = f"verified, through {through}, which is allowed"
+        else:
+            note = "verified"
+    if not verdict["refuse"]:
+        await http.add_role(settings["guild_id"], user_id, settings["role_id"], reason=f"{USER_AGENT}: {note}")
+    try:
+        message = handle_message_parameters(
+            content=f"<@{user_id}> {note}", allowed_mentions=discord.AllowedMentions.none(),
+        )
+        with message as params:
+            await http.send_message(settings["mod_channel_id"], params=params)
+    except discord.HTTPException as err:
+        print(f"couldn't post to the mod channel: {err}")
+    return {**verdict, "note": note}
