@@ -1,5 +1,6 @@
 import asyncio
 import ipaddress
+import itertools
 import time
 import unittest
 from contextlib import redirect_stdout
@@ -60,9 +61,14 @@ ANSWERS = {
 
 
 class PageTest(unittest.IsolatedAsyncioTestCase):
+    # A link of its own for each test, since the page remembers what each came to.
+    links = itertools.count()
+
     async def asyncSetUp(self):
         self.calls = []
         self.api_down = False
+        self.role_fails = False
+        self.link = make_link(SETTINGS, MEMBER, time.time() + next(self.links))
         # A stand-in for Discord's REST API, recording each call. It answers a role grant 204 with no
         # body, as Discord does, and a message with the message.
         discord_app = web.Application()
@@ -100,7 +106,7 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         if request.path.endswith("/users/@me"):
             return web.json_response({"id": "1", "username": "bot", "discriminator": "0", "avatar": None})
         if request.method == "PUT":
-            return web.Response(status=204)
+            return web.Response(status=403 if self.role_fails else 204)
         return web.json_response({"id": "1"})
 
     async def api(self, request):
@@ -110,10 +116,11 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
             return web.Response(status=500)
         return web.json_response({"ip": ip, **ANSWERS[ip]})
 
-    async def open(self, ip, link=None):
-        url = urlsplit(link or make_link(SETTINGS, MEMBER))
+    async def open(self, *forwarded, link=None):
+        """Opens a link as the page's proxy passes it on, with a line of X-Forwarded-For for each of `forwarded`."""
+        url = urlsplit(link or self.link)
         target = f"http://127.0.0.1:{self.page.port}{url.path}?{url.query}"
-        async with self.client.get(target, headers={"X-Forwarded-For": ip}) as res:
+        async with self.client.get(target, headers=[("X-Forwarded-For", line) for line in forwarded]) as res:
             return res.status, await res.text()
 
     def role_call(self):
@@ -206,11 +213,35 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         self.settings["refuse_networks"] = [7922]
         self.assertEqual((await self.open("73.15.1.2"))[0], 403)
 
+    async def test_address_a_member_writes_is_never_the_one_checked(self):
+        self.assertEqual((await self.open("8.8.8.8, 45.83.91.1"))[0], 403)
+        self.assertEqual((await self.open("8.8.8.8", "45.83.91.1"))[0], 403)
+
+    async def test_private_address_is_not_checked_and_the_mod_channel_hears_what_to_set(self):
+        self.assertEqual((await self.open("172.17.0.1"))[0], 200)
+        want = "verified unchecked: the page saw a private address, so set TRUST_PROXY"
+        self.assertIn(want, self.mod_post()["body"]["content"])
+
+    async def test_reloading_a_link_tells_discord_nothing_new_until_the_verdict_changes(self):
+        await asyncio.gather(*(self.open("45.83.91.1") for _ in range(3)))
+        self.assertEqual((await self.open("45.83.91.1"))[0], 403)
+        self.assertEqual(len([c for c in self.calls if c["method"] == "POST"]), 1)
+        self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+        self.assertEqual(len([c for c in self.calls if c["method"] == "POST"]), 2)
+        self.assertIsNotNone(self.role_call())
+
+    async def test_role_discord_refuses_to_grant_can_be_tried_again(self):
+        self.role_fails = True
+        with redirect_stdout(StringIO()):
+            self.assertEqual((await self.open("8.8.8.8"))[0], 502)
+        self.role_fails = False
+        self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+
     async def test_forged_someone_elses_or_expired_link_changes_nothing(self):
-        link = make_link(SETTINGS, MEMBER).replace(f"u={MEMBER}", "u=987654321098765432")
-        self.assertEqual((await self.open("8.8.8.8", link))[0], 403)
-        self.assertEqual((await self.open("8.8.8.8", make_link(SETTINGS, MEMBER, time.time() - 16 * 60)))[0], 403)
-        self.assertEqual((await self.open("8.8.8.8", "http://page/verify"))[0], 403)
+        forged = self.link.replace(f"u={MEMBER}", "u=987654321098765432")
+        expired = make_link(SETTINGS, MEMBER, time.time() - 16 * 60)
+        for link in (forged, expired, "http://page/verify"):
+            self.assertEqual((await self.open("8.8.8.8", link=link))[0], 403, link)
         self.assertEqual(self.calls, [])
 
     async def test_failed_lookup_lets_the_member_in_and_says_it_went_unchecked(self):
@@ -239,8 +270,13 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(read["refuse_networks"], [9009, 212238])
         self.assertEqual(read["refuse_companies"], ["example.com"])
 
+    def test_blank_port_and_common_country_codes_are_taken(self):
+        self.assertEqual(read_settings({**self.ENV, "PORT": ""})["port"], 3000)
+        self.assertEqual(read_settings({**self.ENV, "INTERNETDATA_ALLOW_COUNTRIES": "UK"})["allow_countries"], ["GB"])
+
     def test_one_that_cannot_be_used_stops_the_start(self):
         for more, message in (
+            ({"PORT": "http"}, "PORT is http"),
             ({"INTERNETDATA_REFUSE": "vpns"}, "INTERNETDATA_REFUSE names vpns; it takes vpn, tor"),
             ({"INTERNETDATA_REFUSE_COUNTRIES": "Cuba"}, "INTERNETDATA_REFUSE_COUNTRIES names Cuba"),
             ({"INTERNETDATA_REFUSE_NETWORKS": "M247"}, "INTERNETDATA_REFUSE_NETWORKS names M247"),

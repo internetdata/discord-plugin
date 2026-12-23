@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
+import { createServer, get } from 'node:http';
 import { after, before, beforeEach, test } from 'node:test';
 import { REST } from 'discord.js';
 import { InternetData } from '@internetdata/internetdata';
@@ -48,11 +48,15 @@ const ANSWERS = {
     '73.15.1.2': FREE,
 };
 
+let roleFails = false;
 let discord;
 let api;
 let apiDown = false;
 let calls = [];
 let page;
+// A link of its own for each test, since the page remembers what each came to.
+let links = 0;
+let link;
 
 function listen(handler) {
     return new Promise((resolve) => {
@@ -69,7 +73,7 @@ before(async () => {
         req.on('end', () => {
             calls.push({ method: req.method, path: req.url, body: body ? JSON.parse(body) : undefined });
             // Discord answers a role grant 204 with no body, and a message with the message.
-            if (req.method === 'PUT') return void res.writeHead(204).end();
+            if (req.method === 'PUT') return void res.writeHead(roleFails ? 403 : 204).end();
             res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"id":"1"}');
         });
     });
@@ -91,14 +95,23 @@ before(async () => {
 });
 
 after(() => [discord, api, page].forEach((server) => server.close()));
-beforeEach(() => { calls = []; apiDown = false; Object.assign(settings, RULES); });
+beforeEach(() => {
+    calls = [];
+    apiDown = false;
+    roleFails = false;
+    Object.assign(settings, RULES);
+    link = makeLink(settings, MEMBER, Date.now() + (links += 1));
+});
 
-async function open(ip, link = makeLink(settings, MEMBER)) {
-    const url = new URL(link);
-    const res = await fetch(`http://127.0.0.1:${page.address().port}${url.pathname}${url.search}`, {
-        headers: { 'X-Forwarded-For': ip },
+// Opens a link as the page's proxy passes it on: `ip` is what X-Forwarded-For holds, a line each when it is a list.
+function open(ip, opened = link) {
+    const url = new URL(opened);
+    return new Promise((resolve, reject) => {
+        get({ port: page.address().port, path: url.pathname + url.search, headers: { 'X-Forwarded-For': ip } }, async (res) => {
+            const chunks = await res.toArray();
+            resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString() });
+        }).on('error', reject);
     });
-    return { status: res.status, text: await res.text() };
 }
 
 const roleCall = () => calls.find((c) => c.method === 'PUT');
@@ -207,17 +220,46 @@ test('settings are read as written, and one that can\'t be used stops the start'
         [read.refuse, read.refuseCountries, read.refuseNetworks, read.refuseCompanies],
         [[], ['CU', 'IR'], [9009, 212238], ['example.com']],
     );
+    assert.deepEqual(readSettings({ ...env, INTERNETDATA_ALLOW_COUNTRIES: 'UK' }).allowCountries, ['GB']);
+    assert.deepEqual(['', undefined, '8080'].map((PORT) => readSettings({ ...env, PORT }).port), [3000, 3000, 8080]);
     const refuses = (more, message) => assert.throws(() => readSettings({ ...env, ...more }), message);
     refuses({ INTERNETDATA_REFUSE: 'vpns' }, /INTERNETDATA_REFUSE names vpns; it takes vpn, tor/);
     refuses({ INTERNETDATA_REFUSE_COUNTRIES: 'Cuba' }, /INTERNETDATA_REFUSE_COUNTRIES names Cuba/);
     refuses({ INTERNETDATA_REFUSE_NETWORKS: 'M247' }, /INTERNETDATA_REFUSE_NETWORKS names M247/);
     refuses({ INTERNETDATA_REFUSE_COUNTRIES: 'CU', INTERNETDATA_ALLOW_COUNTRIES: 'US' }, /both set/);
+    refuses({ PORT: 'http' }, /PORT is http/);
+});
+
+test('an address a member writes is never the one checked', async () => {
+    assert.equal((await open('8.8.8.8, 45.83.91.1')).status, 403);
+    assert.equal((await open(['8.8.8.8', '45.83.91.1'])).status, 403);
+});
+
+test('a private address is not checked, and the mod channel hears what to set', async () => {
+    assert.equal((await open('172.17.0.1')).status, 200);
+    assert.match(modPost().body.content, /verified unchecked: the page saw a private address, so set TRUST_PROXY/);
+});
+
+test('reloading a link tells Discord nothing new, until the verdict changes', async () => {
+    await Promise.all([open('45.83.91.1'), open('45.83.91.1'), open('45.83.91.1')]);
+    assert.equal((await open('45.83.91.1')).status, 403);
+    assert.equal(calls.filter((c) => c.path === modPath).length, 1);
+    assert.equal((await open('8.8.8.8')).status, 200);
+    assert.equal(calls.filter((c) => c.path === modPath).length, 2);
+    assert.ok(roleCall());
+});
+
+test('a role Discord refuses to grant can be tried again', async () => {
+    roleFails = true;
+    assert.equal((await open('8.8.8.8')).status, 502);
+    roleFails = false;
+    assert.equal((await open('8.8.8.8')).status, 200);
 });
 
 test('a link that is forged, someone else\'s or expired changes nothing', async () => {
-    const link = new URL(makeLink(settings, MEMBER));
-    link.searchParams.set('u', '987654321098765432');
-    assert.equal((await open('8.8.8.8', link.href)).status, 403);
+    const forged = new URL(link);
+    forged.searchParams.set('u', '987654321098765432');
+    assert.equal((await open('8.8.8.8', forged.href)).status, 403);
     assert.equal((await open('8.8.8.8', makeLink(settings, MEMBER, Date.now() - 16 * 60 * 1000))).status, 403);
     assert.equal((await open('8.8.8.8', 'http://page/verify')).status, 403);
     assert.deepEqual(calls, []);

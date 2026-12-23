@@ -1,6 +1,6 @@
 import express from 'express';
 import { internetdata } from 'internetdata-express';
-import { readLink, settle } from './verify.js';
+import { judge, LINK_TTL_MS, readLink, settle } from './verify.js';
 
 // The verification page. Discord never shows a bot a member's address, so the member opens this page,
 // which sees it, looks it up, and has the bot grant the role or withhold it.
@@ -9,6 +9,16 @@ export function createApp({ settings, rest, client }) {
     // Only the proxies settings.trustProxy names may say where a member connects from, through
     // X-Forwarded-For: a member's own copy of that header is never read.
     app.set('trust proxy', settings.trustProxy ?? 'loopback');
+
+    // What each link last came to, so that reloading one neither asks Discord again nor floods the mod channel.
+    const settled = new Map();
+    const settleOnce = (link, userId, verdict) => {
+        if (settled.get(link)?.note !== verdict.note) {
+            settled.set(link, { note: verdict.note, done: settle(rest, settings, userId, verdict) });
+            setTimeout(() => settled.delete(link), LINK_TTL_MS).unref();
+        }
+        return settled.get(link).done;
+    };
 
     const check = internetdata({ client });
     app.get('/verify', (req, res, next) => {
@@ -20,12 +30,13 @@ export function createApp({ settings, rest, client }) {
         req.memberId = userId;
         next();
     }, check, async (req, res) => {
+        const verdict = judge(settings, req.internetdata);
         try {
-            const verdict = await settle(rest, settings, req.memberId, req.internetdata);
-            res.status(verdict.refuse ? 403 : 200).type('html').send(page(verdict.refuse
-                ? verdict.member
-                : 'You\'re verified. You can close this page and go back to Discord.'));
+            await settleOnce(req.query.s, req.memberId, verdict);
+            res.status(verdict.refuse ? 403 : 200).type('html').send(page(verdict.member
+                ?? 'You\'re verified. You can close this page and go back to Discord.'));
         } catch (err) {
+            settled.delete(req.query.s);
             console.error(`couldn't settle ${req.memberId}: ${err.message}`);
             res.status(502).type('html').send(page('Discord didn\'t take the change. Try your link again in a minute.'));
         }

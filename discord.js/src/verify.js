@@ -32,8 +32,11 @@ export function namedFetch(fetchImpl = globalThis.fetch) {
     };
 }
 
+// Codes people write for a country whose ISO one is another.
+const COUNTRY_ALIASES = { UK: 'GB', EL: 'GR' };
+
 // How long a link works once the bot hands it out.
-const LINK_TTL_MS = 15 * 60 * 1000;
+export const LINK_TTL_MS = 15 * 60 * 1000;
 
 export function readSettings(env) {
     const need = (name) => {
@@ -52,12 +55,17 @@ export function readSettings(env) {
     };
     const signals = Object.keys(SIGNALS);
     const refuse = list('INTERNETDATA_REFUSE', signals.join(', '), (s) => signals.find((signal) => signal === s));
-    const country = (s) => (/^[a-z]{2}$/i.test(s) ? s.toUpperCase() : undefined);
+    const country = (s) => {
+        const code = s.toUpperCase();
+        return /^[A-Z]{2}$/.test(code) ? COUNTRY_ALIASES[code] ?? code : undefined;
+    };
     const refuseCountries = list('INTERNETDATA_REFUSE_COUNTRIES', 'two-letter country codes', country);
     const allowCountries = list('INTERNETDATA_ALLOW_COUNTRIES', 'two-letter country codes', country);
     if (refuseCountries.length && allowCountries.length) {
         throw new Error('INTERNETDATA_REFUSE_COUNTRIES and INTERNETDATA_ALLOW_COUNTRIES are both set: set one of them');
     }
+    const port = Number(env.PORT?.trim() || 3000);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`PORT is ${env.PORT}, not a port`);
     return {
         apiKey: (env.INTERNETDATA_API_KEY ?? '').trim(),
         token: need('DISCORD_TOKEN'),
@@ -66,7 +74,7 @@ export function readSettings(env) {
         modChannelId: need('MOD_CHANNEL_ID'),
         secret: need('LINK_SECRET'),
         publicUrl: need('PUBLIC_URL').replace(/\/+$/, ''),
-        port: Number(env.PORT ?? 3000),
+        port,
         trustProxy: (env.TRUST_PROXY ?? '').trim() || 'loopback',
         refuse: env.INTERNETDATA_REFUSE === undefined ? DEFAULT_REFUSE : refuse,
         refuseCountries,
@@ -162,25 +170,29 @@ function sayUnanswered(unanswered) {
     }
 }
 
+// What one visit to the page comes to: whether the member is refused, what a refused one reads, and the note the
+// moderators get. A lookup that didn't run verifies the member, and the note says so.
+export function judge(settings, lookup) {
+    const { result, error } = lookup ?? {};
+    if (!result) {
+        return { refuse: false, note: `verified unchecked: the lookup failed (${error?.kind ?? 'no address'})` };
+    }
+    // The address of a proxy TRUST_PROXY doesn't name, never a member's: it would pass every check.
+    if (result.isBogon) {
+        const note = 'verified unchecked: the page saw a private address, so set TRUST_PROXY to your proxy';
+        return { refuse: false, note };
+    }
+    const verdict = decide(result, settings);
+    sayUnanswered(verdict.unanswered);
+    if (verdict.refuse) return { refuse: true, member: verdict.member, note: `refused: ${verdict.mods}` };
+    const through = verdict.allowed.map((signal) => SIGNALS[signal].label).join(' and ');
+    return { refuse: false, note: through ? `verified, through ${through}, which is allowed` : 'verified' };
+}
+
 // Grants the role or withholds it, and tells the mod channel either way. The address itself is never
 // posted: moderators see the verdict and what it rests on, not where the member is.
-export async function settle(rest, settings, userId, lookup) {
-    const { result, error } = lookup ?? {};
-    let verdict;
-    let note;
-    if (!result) {
-        verdict = { refuse: false, allowed: [] };
-        note = `verified unchecked: the lookup failed (${error?.kind ?? 'no address'})`;
-    } else {
-        verdict = decide(result, settings);
-        sayUnanswered(verdict.unanswered);
-        note = verdict.refuse
-            ? `refused: ${verdict.mods}`
-            : verdict.allowed.length
-                ? `verified, through ${verdict.allowed.map((s) => SIGNALS[s].label).join(' and ')}, which is allowed`
-                : 'verified';
-    }
-    if (!verdict.refuse) {
+export async function settle(rest, settings, userId, { refuse, note }) {
+    if (!refuse) {
         await rest.put(Routes.guildMemberRole(settings.guildId, userId, settings.roleId), {
             reason: `${USER_AGENT}: ${note}`,
         });
@@ -188,5 +200,4 @@ export async function settle(rest, settings, userId, lookup) {
     await rest.post(Routes.channelMessages(settings.modChannelId), {
         body: { content: `<@${userId}> ${note}`, allowed_mentions: { parse: [] } },
     }).catch((err) => console.error(`couldn't post to the mod channel: ${err.message}`));
-    return { ...verdict, note };
 }

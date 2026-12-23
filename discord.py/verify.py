@@ -36,6 +36,9 @@ DEFAULT_REFUSE = ("vpn", "tor", "proxy")
 # TRUST_PROXY takes addresses and ranges, and "loopback" for a proxy on the same machine, as Express does.
 LOOPBACK = {"loopback": [ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("::1/128")]}
 
+# Codes people write for a country whose ISO one is another.
+COUNTRY_ALIASES = {"UK": "GB", "EL": "GR"}
+
 # How long a link works once the bot hands it out.
 LINK_TTL_S = 15 * 60
 
@@ -57,7 +60,8 @@ def read_settings(env=os.environ):
         return values
 
     def country(entry):
-        return entry.upper() if re.fullmatch(r"[A-Za-z]{2}", entry) else None
+        code = entry.upper()
+        return COUNTRY_ALIASES.get(code, code) if re.fullmatch(r"[A-Z]{2}", code) else None
 
     def network(entry):
         asn = re.fullmatch(r"(?i:AS)?([1-9]\d{0,9})", entry, re.ASCII)
@@ -69,6 +73,9 @@ def read_settings(env=os.environ):
     if refuse_countries and allow_countries:
         raise SystemExit("INTERNETDATA_REFUSE_COUNTRIES and INTERNETDATA_ALLOW_COUNTRIES are both set: set one of them")
     trust = [n.strip() for n in (env.get("TRUST_PROXY", "").strip() or "loopback").split(",") if n.strip()]
+    port = env.get("PORT", "").strip() or "3000"
+    if not re.fullmatch(r"[0-9]{1,5}", port) or not 0 < int(port) < 65536:
+        raise SystemExit(f"PORT is {port}, not a port")
     return {
         "api_key": env.get("INTERNETDATA_API_KEY", "").strip(),
         "token": need("DISCORD_TOKEN"),
@@ -77,7 +84,7 @@ def read_settings(env=os.environ):
         "mod_channel_id": int(need("MOD_CHANNEL_ID")),
         "secret": need("LINK_SECRET"),
         "public_url": need("PUBLIC_URL").rstrip("/"),
-        "port": int(env.get("PORT", "3000")),
+        "port": int(port),
         "trust_proxy": [network for name in trust for network in LOOPBACK.get(name) or [ipaddress.ip_network(name)]],
         "refuse": DEFAULT_REFUSE if env.get("INTERNETDATA_REFUSE") is None else refuse,
         "refuse_countries": refuse_countries,
@@ -206,22 +213,28 @@ def say_unanswered(unanswered):
                   " The plans that answer it: https://internetdata.io/pricing")
 
 
-async def settle(http, settings, user_id, result, error):
+def judge(settings, result, error):
+    """What one visit to the page comes to: whether the member is refused, what a refused one reads, and the note the
+    moderators get. A lookup that didn't run verifies the member, and the note says so."""
+    if result is None:
+        kind = getattr(error, "kind", None) or "no address"
+        return {"refuse": False, "note": f"verified unchecked: the lookup failed ({kind})"}
+    # The address of a proxy TRUST_PROXY doesn't name, never a member's: it would pass every check.
+    if result.is_bogon:
+        note = "verified unchecked: the page saw a private address, so set TRUST_PROXY to your proxy"
+        return {"refuse": False, "note": note}
+    verdict = decide(result, settings)
+    say_unanswered(verdict["unanswered"])
+    if verdict["refuse"]:
+        return {"refuse": True, "member": verdict["member"], "note": f"refused: {verdict['mods']}"}
+    through = " and ".join(SIGNALS[s][1] for s in verdict["allowed"])
+    return {"refuse": False, "note": f"verified, through {through}, which is allowed" if through else "verified"}
+
+
+async def settle(http, settings, user_id, verdict):
     """Grants the role or withholds it, and tells the mod channel either way. The address itself is
     never posted: moderators see the verdict and what it rests on, not where the member is."""
-    if result is None:
-        verdict = {"refuse": False, "allowed": []}
-        note = f"verified unchecked: the lookup failed ({getattr(error, 'kind', None) or 'no address'})"
-    else:
-        verdict = decide(result, settings)
-        say_unanswered(verdict["unanswered"])
-        if verdict["refuse"]:
-            note = f"refused: {verdict['mods']}"
-        elif verdict["allowed"]:
-            through = " and ".join(SIGNALS[s][1] for s in verdict["allowed"])
-            note = f"verified, through {through}, which is allowed"
-        else:
-            note = "verified"
+    note = verdict["note"]
     if not verdict["refuse"]:
         await http.add_role(settings["guild_id"], user_id, settings["role_id"], reason=f"{USER_AGENT}: {note}")
     try:
@@ -230,6 +243,5 @@ async def settle(http, settings, user_id, result, error):
         )
         with message as params:
             await http.send_message(settings["mod_channel_id"], params=params)
-    except discord.HTTPException as err:
+    except Exception as err:  # The member is already settled, whatever became of the note.
         print(f"couldn't post to the mod channel: {err}")
-    return {**verdict, "note": note}

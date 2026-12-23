@@ -1,28 +1,43 @@
 """The verification page. Discord never shows a bot a member's address, so the member opens this page,
 which sees it, looks it up, and has the bot grant the role or withhold it."""
 
+import asyncio
+
 from aiohttp import web
 
-from verify import client_address, read_link, settle
+from verify import LINK_TTL_S, client_address, judge, read_link, settle
 
 REFUSED_LINK = "This link has expired or isn't yours. Ask the bot for a new one."
 
 
 def create_app(settings, http, lookups):
+    # What each link last came to, so that reloading one neither asks Discord again nor floods the mod channel.
+    settled = {}
+
+    async def settle_once(link, user_id, verdict):
+        if link not in settled or settled[link][0] != verdict["note"]:
+            settled[link] = (verdict["note"], asyncio.ensure_future(settle(http, settings, user_id, verdict)))
+            asyncio.get_running_loop().call_later(LINK_TTL_S, settled.pop, link, None)
+        await asyncio.shield(settled[link][1])
+
     async def verify(request):
         user_id = read_link(settings["secret"], request.query)
         if user_id is None:
             return page(REFUSED_LINK, 403)
-        ip = client_address(request.remote, request.headers.get("X-Forwarded-For"), settings["trust_proxy"])
+        # A proxy may add a line of its own beside the one a member sent, so every line is read, in order.
+        forwarded = ", ".join(request.headers.getall("X-Forwarded-For", []))
+        ip = client_address(request.remote, forwarded, settings["trust_proxy"])
         result, error = None, None
         if ip is not None:
             try:
                 result = await lookups.lookup(ip)
-            except Exception as err:  # A lookup never locks a member out: settle says it went unchecked.
+            except Exception as err:  # A lookup never locks a member out: judge says it went unchecked.
                 error = err
+        verdict = judge(settings, result, error)
         try:
-            verdict = await settle(http, settings, user_id, result, error)
+            await settle_once(request.query["s"], user_id, verdict)
         except Exception as err:
+            settled.pop(request.query["s"], None)
             print(f"couldn't settle {user_id}: {err}")
             return page("Discord didn't take the change. Try your link again in a minute.", 502)
         if verdict["refuse"]:

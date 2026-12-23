@@ -8,7 +8,7 @@ Give a [Discord](https://discord.com) member a role only once you know where the
 
 Get a key at [app.internetdata.io](https://app.internetdata.io/?utm_source=readme&utm_medium=referral&utm_campaign=discord-plugin): a free key, with no card, checks countries, networks, Tor and privacy relays. The rest takes [a paid plan](https://internetdata.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=discord-plugin), at the volume you need.
 
-In the [Discord Developer Portal](https://discord.com/developers/applications), create an application, copy its bot's token, and invite the bot with the `bot` scope and the Manage Roles permission. Its own role must sit above the role it grants. Then run the example in [discord.js](discord.js), with Node.js 22 or newer:
+In the [Discord Developer Portal](https://discord.com/developers/applications), create an application, copy its bot's token, and invite the bot with the `bot` scope and the View Channels, Send Messages and Manage Roles permissions. Its own role must sit above the role it grants, and a private mod channel has to let it in. Then run the example in [discord.js](discord.js), with Node.js 22 or newer:
 
 ```console
 git clone --depth 1 https://github.com/internetdata/discord-plugin
