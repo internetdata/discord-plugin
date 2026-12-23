@@ -4,31 +4,48 @@ import { after, before, beforeEach, test } from 'node:test';
 import { REST } from 'discord.js';
 import { InternetData } from '@internetdata/internetdata';
 import { createApp } from '../src/app.js';
-import { makeLink, namedFetch } from '../src/verify.js';
+import { makeLink, namedFetch, readSettings } from '../src/verify.js';
 
 const MEMBER = '123456789012345678';
+const RULES = {
+    refuse: ['vpn', 'tor', 'proxy'], refuseCountries: [], allowCountries: [], refuseNetworks: [], refuseCompanies: [],
+};
 const settings = {
     guildId: '111111111111111111', roleId: '222222222222222222', modChannelId: '333333333333333333',
-    secret: 'test-secret', publicUrl: 'http://page', refuse: ['vpn', 'tor', 'proxy'],
+    secret: 'test-secret', publicUrl: 'http://page', ...RULES,
 };
 
-// Answers by address, as the API would, each holding every member either brand's client requires.
-const BASE = {
-    is_bogon: false, is_vpn: false, is_tor: false, is_relay: false, is_anycast: false, tor: {}, relay: {}, hostname: '',
+// What the API answers a free key, with every member its client requires, and what a paid plan's answer adds to it.
+const FREE = {
+    is_bogon: false, is_tor: false, is_relay: false, is_anycast: false, tor: {}, relay: {}, hostname: '',
     location: {
         continent: 'NA', continent_name: 'North America', country: 'US', country_name: 'United States',
         timezone: 'America/Chicago', currency_code: 'USD', currency_name: 'US Dollar', currency_symbol: '$',
         flag_emoji: '', flag_unicode: '',
     },
     asn: {
-        asn: 64500, name: 'Example', domain: 'example.com', prefix: '192.0.2.0/24', country: 'US', rpki_status: 'valid',
+        asn: 7922, name: 'Comcast', domain: 'comcast.com', prefix: '73.0.0.0/8', country: 'US', rpki_status: 'valid',
     },
 };
+const PAID = {
+    ...FREE, is_vpn: false, is_hosting: false, is_smtp: false, is_bot: false, is_resproxy: false, is_dcproxy: false,
+    is_ispproxy: false, is_mobproxy: false, is_pubproxy: false, vpn: {}, bot: {},
+    company: { name: 'Comcast Cable, LLC', domain: 'comcast.com', type: 'isp', country: 'US' },
+};
+const sweden = { ...FREE.location, continent: 'EU', continent_name: 'Europe', country: 'SE', country_name: 'Sweden' };
+const nowhere = { ...FREE.location, country: '', country_name: '' };
+const google = { ...FREE.asn, asn: 15169, name: 'Google LLC', domain: 'google.com' };
 const ANSWERS = {
-    '45.83.91.1': { is_vpn: true, vpn: { provider: 'nordvpn' } },
-    '185.220.101.1': { is_vpn: false, is_tor: true },
-    '172.225.0.1': { is_vpn: false, is_relay: true },
-    '8.8.8.8': { is_vpn: false },
+    '8.8.8.8': PAID,
+    '45.83.91.1': { ...PAID, is_vpn: true, vpn: { provider: 'nordvpn' } },
+    '185.220.101.1': { ...PAID, is_tor: true },
+    '172.225.0.1': { ...PAID, is_relay: true, is_hosting: true },
+    '45.86.200.1': { ...PAID, is_ispproxy: true },
+    '81.88.36.1': { ...PAID, is_hosting: true, is_smtp: true },
+    '66.249.66.1': { ...PAID, is_hosting: true, is_bot: true, asn: google, bot: { provider: 'google', verified: true } },
+    '194.71.11.1': { ...PAID, location: sweden },
+    '1.0.0.1': { ...PAID, location: nowhere },
+    '73.15.1.2': FREE,
 };
 
 let discord;
@@ -61,7 +78,7 @@ before(async () => {
         calls.push({ method: 'LOOKUP', ip, agent: req.headers['user-agent'] });
         if (apiDown) return void res.writeHead(500).end();
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ...BASE, ip, ...ANSWERS[ip] }));
+        res.end(JSON.stringify({ ip, ...ANSWERS[ip] }));
     });
     const rest = new REST({ api: `http://127.0.0.1:${discord.address().port}/api`, retries: 0 }).setToken('test');
     const client = new InternetData({
@@ -74,7 +91,7 @@ before(async () => {
 });
 
 after(() => [discord, api, page].forEach((server) => server.close()));
-beforeEach(() => { calls = []; apiDown = false; });
+beforeEach(() => { calls = []; apiDown = false; Object.assign(settings, RULES); });
 
 async function open(ip, link = makeLink(settings, MEMBER)) {
     const url = new URL(link);
@@ -117,6 +134,84 @@ test('a privacy relay is allowed, and said so', async () => {
     assert.equal((await open('172.225.0.1')).status, 200);
     assert.ok(roleCall());
     assert.match(modPost().body.content, /verified, through a privacy relay, which is allowed$/);
+});
+
+test('an ISP proxy is a proxy', async () => {
+    assert.equal((await open('45.86.200.1')).status, 403);
+    assert.match(modPost().body.content, /refused: connected through a proxy$/);
+});
+
+test('hosting and mail servers are refused only when a server says so, and never a relay with them', async () => {
+    assert.equal((await open('81.88.36.1')).status, 200);
+    assert.match(modPost().body.content, /verified, through a hosting network and a mail server, which is allowed$/);
+    settings.refuse = ['hosting', 'smtp'];
+    const { status, text } = await open('81.88.36.1');
+    assert.equal(status, 403);
+    assert.match(text, /through a hosting network. Connect another way, then/);
+    assert.equal((await open('172.225.0.1')).status, 200);
+});
+
+test('a refused country turns a member away, and the mod channel hears why but not which', async () => {
+    settings.refuseCountries = ['NO', 'SE'];
+    const { status, text } = await open('194.71.11.1');
+    assert.equal(status, 403);
+    assert.match(text, /This server doesn't take members from your country\./);
+    assert.equal(roleCall(), undefined);
+    assert.equal(modPost().body.content, `<@${MEMBER}> refused: connected from a country this server doesn't take`);
+    assert.equal((await open('8.8.8.8')).status, 200);
+});
+
+test('allowed countries turn away every other one, but nobody whose country is unknown', async () => {
+    settings.allowCountries = ['US'];
+    assert.equal((await open('8.8.8.8')).status, 200);
+    assert.equal((await open('194.71.11.1')).status, 403);
+    assert.equal((await open('1.0.0.1')).status, 200);
+});
+
+test('a refused network or company turns a member away, and the mod channel names it', async () => {
+    settings.refuseNetworks = [7922];
+    assert.match((await open('8.8.8.8')).text, /from your network\. Connect another way/);
+    assert.match(modPost().body.content, /refused: connected from a network this server doesn't take \(AS7922 Comcast\)$/);
+    settings.refuseNetworks = [];
+    for (const company of ['comcast.com', 'example.com']) {
+        settings.refuseCompanies = [company];
+        assert.equal((await open('8.8.8.8')).status, company === 'comcast.com' ? 403 : 200, company);
+    }
+});
+
+test('a bot its operator vouches for is never refused', async () => {
+    Object.assign(settings, { refuse: ['hosting'], refuseNetworks: [15169] });
+    assert.equal((await open('66.249.66.1')).status, 200);
+});
+
+test('what the key is not answered refuses nobody, and the log says so once', async (t) => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    settings.refuseCompanies = ['comcast.com'];
+    for (let i = 0; i < 2; i += 1) assert.equal((await open('73.15.1.2')).status, 200);
+    const said = warn.mock.calls.map((call) => call.arguments[0].split(',')[0]);
+    assert.deepEqual(said, ['a VPN refuses nobody', 'a proxy refuses nobody', 'a company refuses nobody']);
+    settings.refuseNetworks = [7922];
+    assert.equal((await open('73.15.1.2')).status, 403);
+});
+
+test('settings are read as written, and one that can\'t be used stops the start', () => {
+    const env = {
+        DISCORD_TOKEN: 'x', GUILD_ID: '1', VERIFIED_ROLE_ID: '2', MOD_CHANNEL_ID: '3', LINK_SECRET: 's', PUBLIC_URL: 'http://page',
+    };
+    assert.deepEqual(readSettings(env).refuse, ['vpn', 'tor', 'proxy']);
+    const read = readSettings({
+        ...env, INTERNETDATA_REFUSE: '', INTERNETDATA_REFUSE_COUNTRIES: 'cu, IR', INTERNETDATA_REFUSE_NETWORKS: 'AS9009,212238',
+        INTERNETDATA_REFUSE_COMPANIES: 'Example.com',
+    });
+    assert.deepEqual(
+        [read.refuse, read.refuseCountries, read.refuseNetworks, read.refuseCompanies],
+        [[], ['CU', 'IR'], [9009, 212238], ['example.com']],
+    );
+    const refuses = (more, message) => assert.throws(() => readSettings({ ...env, ...more }), message);
+    refuses({ INTERNETDATA_REFUSE: 'vpns' }, /INTERNETDATA_REFUSE names vpns; it takes vpn, tor/);
+    refuses({ INTERNETDATA_REFUSE_COUNTRIES: 'Cuba' }, /INTERNETDATA_REFUSE_COUNTRIES names Cuba/);
+    refuses({ INTERNETDATA_REFUSE_NETWORKS: 'M247' }, /INTERNETDATA_REFUSE_NETWORKS names M247/);
+    refuses({ INTERNETDATA_REFUSE_COUNTRIES: 'CU', INTERNETDATA_ALLOW_COUNTRIES: 'US' }, /both set/);
 });
 
 test('a link that is forged, someone else\'s or expired changes nothing', async () => {

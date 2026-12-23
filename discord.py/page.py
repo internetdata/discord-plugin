@@ -26,7 +26,7 @@ def create_app(settings, http, lookups):
             print(f"couldn't settle {user_id}: {err}")
             return page("Discord didn't take the change. Try your link again in a minute.", 502)
         if verdict["refuse"]:
-            return page(f"You're connected through {verdict['label']}. Turn it off, then open your link again.", 403)
+            return page(verdict["member"], 403)
         return page("You're verified. You can close this page and go back to Discord.", 200)
 
     app = web.Application()

@@ -25,7 +25,7 @@ async def main():
         await post_button(bot, settings, sys.argv[2:])
         return
     if not settings["api_key"]:
-        print("INTERNETDATA_API_KEY is not set, so every member is verified unchecked")
+        print("INTERNETDATA_API_KEY is not set, so lookups can fail, which verifies the member unchecked")
     lookups = AsyncInternetData(settings["api_key"] or None, timeout=2.5, retries=0, transport=NamedTransport())
 
     @bot.event

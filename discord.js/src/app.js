@@ -23,7 +23,7 @@ export function createApp({ settings, rest, client }) {
         try {
             const verdict = await settle(rest, settings, req.memberId, req.internetdata);
             res.status(verdict.refuse ? 403 : 200).type('html').send(page(verdict.refuse
-                ? `You're connected through ${verdict.label}. Turn it off, then open your link again.`
+                ? verdict.member
                 : 'You\'re verified. You can close this page and go back to Discord.'));
         } catch (err) {
             console.error(`couldn't settle ${req.memberId}: ${err.message}`);

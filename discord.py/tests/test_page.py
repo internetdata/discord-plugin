@@ -2,6 +2,8 @@ import asyncio
 import ipaddress
 import time
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -11,33 +13,49 @@ from aiohttp.test_utils import TestServer
 from internetdata.aio import AsyncInternetData
 
 from page import create_app
-from verify import NamedTransport, make_link
+from verify import NamedTransport, make_link, read_settings
 
 MEMBER = 123456789012345678
 SETTINGS = {
     "guild_id": 111111111111111111, "role_id": 222222222222222222, "mod_channel_id": 333333333333333333,
     "secret": "test-secret", "public_url": "http://page", "refuse": ("vpn", "tor", "proxy"),
+    "refuse_countries": [], "allow_countries": [], "refuse_networks": [], "refuse_companies": [],
 }
 
-# Answers by address, as the API would, each holding every member either brand's client requires.
-BASE = {
-    "is_bogon": False, "is_vpn": False, "is_tor": False, "is_relay": False, "is_anycast": False,
-    "tor": {}, "relay": {}, "hostname": "",
+# What the API answers a free key, with every member its client requires, and what a paid plan's answer adds to it.
+FREE = {
+    "is_bogon": False, "is_tor": False, "is_relay": False, "is_anycast": False, "tor": {}, "relay": {}, "hostname": "",
     "location": {
         "continent": "NA", "continent_name": "North America", "country": "US", "country_name": "United States",
         "timezone": "America/Chicago", "currency_code": "USD", "currency_name": "US Dollar",
         "currency_symbol": "$", "flag_emoji": "", "flag_unicode": "",
     },
     "asn": {
-        "asn": 64500, "name": "Example", "domain": "example.com", "prefix": "192.0.2.0/24", "country": "US",
+        "asn": 7922, "name": "Comcast", "domain": "comcast.com", "prefix": "73.0.0.0/8", "country": "US",
         "rpki_status": "valid",
     },
 }
+PAID = {
+    **FREE, "is_vpn": False, "is_hosting": False, "is_smtp": False, "is_bot": False, "is_resproxy": False,
+    "is_dcproxy": False, "is_ispproxy": False, "is_mobproxy": False, "is_pubproxy": False, "vpn": {}, "bot": {},
+    "company": {"name": "Comcast Cable, LLC", "domain": "comcast.com", "type": "isp", "country": "US"},
+}
+SWEDEN = {**FREE["location"], "continent": "EU", "continent_name": "Europe", "country": "SE", "country_name": "Sweden"}
+NOWHERE = {**FREE["location"], "country": "", "country_name": ""}
+GOOGLE = {**FREE["asn"], "asn": 15169, "name": "Google LLC", "domain": "google.com"}
 ANSWERS = {
-    "45.83.91.1": {"is_vpn": True, "vpn": {"provider": "nordvpn"}},
-    "185.220.101.1": {"is_tor": True},
-    "172.225.0.1": {"is_relay": True},
-    "8.8.8.8": {},
+    "8.8.8.8": PAID,
+    "45.83.91.1": {**PAID, "is_vpn": True, "vpn": {"provider": "nordvpn"}},
+    "185.220.101.1": {**PAID, "is_tor": True},
+    "172.225.0.1": {**PAID, "is_relay": True, "is_hosting": True},
+    "45.86.200.1": {**PAID, "is_ispproxy": True},
+    "81.88.36.1": {**PAID, "is_hosting": True, "is_smtp": True},
+    "66.249.66.1": {
+        **PAID, "is_hosting": True, "is_bot": True, "asn": GOOGLE, "bot": {"provider": "google", "verified": True},
+    },
+    "194.71.11.1": {**PAID, "location": SWEDEN},
+    "1.0.0.1": {**PAID, "location": NOWHERE},
+    "73.15.1.2": FREE,
 }
 
 
@@ -64,8 +82,8 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
             "test", base_url=f"http://127.0.0.1:{self.api_server.port}", cache=False, retries=0,
             transport=NamedTransport(),
         )
-        settings = {**SETTINGS, "trust_proxy": [ipaddress.ip_network("127.0.0.0/8")]}
-        self.page = TestServer(create_app(settings, self.http, self.lookups), host="127.0.0.1")
+        self.settings = {**SETTINGS, "trust_proxy": [ipaddress.ip_network("127.0.0.0/8")]}
+        self.page = TestServer(create_app(self.settings, self.http, self.lookups), host="127.0.0.1")
         await self.page.start_server()
         self.client = aiohttp.ClientSession()
 
@@ -90,7 +108,7 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         self.calls.append({"method": "LOOKUP", "ip": ip, "agent": request.headers.get("User-Agent")})
         if self.api_down:
             return web.Response(status=500)
-        return web.json_response({**BASE, "ip": ip, **ANSWERS.get(ip, {})})
+        return web.json_response({"ip": ip, **ANSWERS[ip]})
 
     async def open(self, ip, link=None):
         url = urlsplit(link or make_link(SETTINGS, MEMBER))
@@ -134,6 +152,60 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.role_call())
         self.assertTrue(self.mod_post()["body"]["content"].endswith("verified, through a privacy relay, which is allowed"))
 
+    async def test_isp_proxy_is_a_proxy(self):
+        self.assertEqual((await self.open("45.86.200.1"))[0], 403)
+        self.assertTrue(self.mod_post()["body"]["content"].endswith("refused: connected through a proxy"))
+
+    async def test_hosting_and_mail_servers_are_refused_only_when_a_server_says_so_and_never_a_relay_with_them(self):
+        self.assertEqual((await self.open("81.88.36.1"))[0], 200)
+        want = "verified, through a hosting network and a mail server, which is allowed"
+        self.assertTrue(self.mod_post()["body"]["content"].endswith(want))
+        self.settings["refuse"] = ("hosting", "smtp")
+        status, text = await self.open("81.88.36.1")
+        self.assertEqual(status, 403)
+        self.assertIn("through a hosting network. Connect another way, then", text)
+        self.assertEqual((await self.open("172.225.0.1"))[0], 200)
+
+    async def test_refused_country_turns_a_member_away_and_the_mod_channel_hears_why_but_not_which(self):
+        self.settings["refuse_countries"] = ["NO", "SE"]
+        status, text = await self.open("194.71.11.1")
+        self.assertEqual(status, 403)
+        self.assertIn("This server doesn't take members from your country.", text)
+        self.assertIsNone(self.role_call())
+        want = f"<@{MEMBER}> refused: connected from a country this server doesn't take"
+        self.assertEqual(self.mod_post()["body"]["content"], want)
+        self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+
+    async def test_allowed_countries_turn_away_every_other_one_but_nobody_whose_country_is_unknown(self):
+        self.settings["allow_countries"] = ["US"]
+        self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+        self.assertEqual((await self.open("194.71.11.1"))[0], 403)
+        self.assertEqual((await self.open("1.0.0.1"))[0], 200)
+
+    async def test_refused_network_or_company_turns_a_member_away_and_the_mod_channel_names_it(self):
+        self.settings["refuse_networks"] = [7922]
+        self.assertIn("from your network. Connect another way", (await self.open("8.8.8.8"))[1])
+        want = "refused: connected from a network this server doesn't take (AS7922 Comcast)"
+        self.assertTrue(self.mod_post()["body"]["content"].endswith(want))
+        self.settings["refuse_networks"] = []
+        for company, status in (("comcast.com", 403), ("example.com", 200)):
+            self.settings["refuse_companies"] = [company]
+            self.assertEqual((await self.open("8.8.8.8"))[0], status, company)
+
+    async def test_bot_its_operator_vouches_for_is_never_refused(self):
+        self.settings.update(refuse=("hosting",), refuse_networks=[15169])
+        self.assertEqual((await self.open("66.249.66.1"))[0], 200)
+
+    async def test_what_the_key_is_not_answered_refuses_nobody_and_the_log_says_so_once(self):
+        self.settings["refuse_companies"] = ["comcast.com"]
+        with redirect_stdout(StringIO()) as log:
+            for _ in range(2):
+                self.assertEqual((await self.open("73.15.1.2"))[0], 200)
+        said = [line.split(",")[0] for line in log.getvalue().splitlines()]
+        self.assertEqual(said, ["a VPN refuses nobody", "a proxy refuses nobody", "a company refuses nobody"])
+        self.settings["refuse_networks"] = [7922]
+        self.assertEqual((await self.open("73.15.1.2"))[0], 403)
+
     async def test_forged_someone_elses_or_expired_link_changes_nothing(self):
         link = make_link(SETTINGS, MEMBER).replace(f"u={MEMBER}", "u=987654321098765432")
         self.assertEqual((await self.open("8.8.8.8", link))[0], 403)
@@ -146,6 +218,36 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.open("8.8.8.8"))[0], 200)
         self.assertIsNotNone(self.role_call())
         self.assertRegex(self.mod_post()["body"]["content"], r"verified unchecked: the lookup failed \(server_error\)$")
+
+
+class SettingsTest(unittest.TestCase):
+    ENV = {
+        "DISCORD_TOKEN": "x", "GUILD_ID": "1", "VERIFIED_ROLE_ID": "2", "MOD_CHANNEL_ID": "3", "LINK_SECRET": "s",
+        "PUBLIC_URL": "http://page",
+    }
+
+    def test_settings_are_read_as_written(self):
+        read = read_settings(self.ENV)
+        self.assertEqual(read["refuse"], ("vpn", "tor", "proxy"))
+        self.assertIn(ipaddress.ip_network("127.0.0.0/8"), read["trust_proxy"])
+        read = read_settings({
+            **self.ENV, "INTERNETDATA_REFUSE": "", "INTERNETDATA_REFUSE_COUNTRIES": "cu, IR",
+            "INTERNETDATA_REFUSE_NETWORKS": "AS9009,212238", "INTERNETDATA_REFUSE_COMPANIES": "Example.com",
+        })
+        self.assertEqual(read["refuse"], [])
+        self.assertEqual(read["refuse_countries"], ["CU", "IR"])
+        self.assertEqual(read["refuse_networks"], [9009, 212238])
+        self.assertEqual(read["refuse_companies"], ["example.com"])
+
+    def test_one_that_cannot_be_used_stops_the_start(self):
+        for more, message in (
+            ({"INTERNETDATA_REFUSE": "vpns"}, "INTERNETDATA_REFUSE names vpns; it takes vpn, tor"),
+            ({"INTERNETDATA_REFUSE_COUNTRIES": "Cuba"}, "INTERNETDATA_REFUSE_COUNTRIES names Cuba"),
+            ({"INTERNETDATA_REFUSE_NETWORKS": "M247"}, "INTERNETDATA_REFUSE_NETWORKS names M247"),
+            ({"INTERNETDATA_REFUSE_COUNTRIES": "CU", "INTERNETDATA_ALLOW_COUNTRIES": "US"}, "both set"),
+        ):
+            with self.assertRaisesRegex(SystemExit, message):
+                read_settings({**self.ENV, **more})
 
 
 if __name__ == "__main__":

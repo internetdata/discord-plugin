@@ -7,7 +7,7 @@ import { namedFetch, readSettings } from './verify.js';
 
 const settings = readSettings(process.env);
 if (!settings.apiKey) {
-    console.error('INTERNETDATA_API_KEY is not set, so every member is verified unchecked');
+    console.error('INTERNETDATA_API_KEY is not set, so lookups can fail, which verifies the member unchecked');
 }
 
 const lookups = new InternetData({ apiKey: settings.apiKey, fetch: namedFetch() });

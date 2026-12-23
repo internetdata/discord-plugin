@@ -2,11 +2,13 @@
 
 [![license](https://img.shields.io/github/license/internetdata/discord-plugin)](LICENSE)
 
-Keep members who connect through a VPN, Tor or a proxy out of your [Discord](https://discord.com) server until they turn it off. A bot never sees a member's address, so the bot hands each member a link to a verification page, which looks up the address it's opened from with the [InternetData](https://internetdata.io/?utm_source=readme&utm_medium=referral&utm_campaign=discord-plugin) API, then grants your verified role or withholds it and tells your moderators which.
+Give a [Discord](https://discord.com) member a role only once you know where they connect from. You choose what turns them away: a VPN, a proxy or Tor, a country, or a network or company you name. A bot never sees a member's address, so the bot hands each member a link to a verification page, which looks up the address it's opened from with the [InternetData](https://internetdata.io/?utm_source=readme&utm_medium=referral&utm_campaign=discord-plugin) API, then grants your verified role or withholds it and tells your moderators which.
 
 ## Getting Started
 
-Get a key at [app.internetdata.io](https://app.internetdata.io/?utm_source=readme&utm_medium=referral&utm_campaign=discord-plugin). In the [Discord Developer Portal](https://discord.com/developers/applications), create an application, copy its bot's token, and invite the bot with the `bot` scope and the Manage Roles permission. Its own role must sit above the role it grants. Then run the example in [discord.js](discord.js), with Node.js 22 or newer:
+Get a key at [app.internetdata.io](https://app.internetdata.io/?utm_source=readme&utm_medium=referral&utm_campaign=discord-plugin): a free key, with no card, checks countries, networks, Tor and privacy relays. The rest takes [a paid plan](https://internetdata.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=discord-plugin), at the volume you need.
+
+In the [Discord Developer Portal](https://discord.com/developers/applications), create an application, copy its bot's token, and invite the bot with the `bot` scope and the Manage Roles permission. Its own role must sit above the role it grants. Then run the example in [discord.js](discord.js), with Node.js 22 or newer:
 
 ```console
 git clone --depth 1 https://github.com/internetdata/discord-plugin
@@ -36,7 +38,7 @@ Each is a line in `.env`.
 
 | Setting | What it does |
 |---|---|
-| `INTERNETDATA_API_KEY` | Your InternetData key. Without it, every member is verified unchecked. |
+| `INTERNETDATA_API_KEY` | Your InternetData key. |
 | `DISCORD_TOKEN` | The bot's token. |
 | `GUILD_ID` | Your server. |
 | `VERIFIED_ROLE_ID` | The role a member gets once verified. |
@@ -45,14 +47,19 @@ Each is a line in `.env`.
 | `LINK_SECRET` | A long random string that signs each member's link. |
 | `PORT` | The page's port, `3000` when unset. |
 | `TRUST_PROXY` | The proxies that may say where a member connects from: addresses and ranges, comma-separated, or `loopback`, a proxy on the same machine, which is the default. |
-| `INTERNETDATA_REFUSE` | What refuses a member, comma-separated: `vpn`, `tor`, `relay`, `proxy` and `hosting`. `vpn,tor,proxy` when unset. |
+| `INTERNETDATA_REFUSE` | How a member may not connect, comma-separated: `vpn`, `tor`, `relay`, `proxy`, `hosting` and `smtp`, a mail server. `vpn,tor,proxy` when unset. |
+| `INTERNETDATA_REFUSE_COUNTRIES` | Countries whose members are refused, as two-letter codes, such as `CU,IR,KP`. |
+| `INTERNETDATA_ALLOW_COUNTRIES` | The only countries whose members aren't. Set this or `INTERNETDATA_REFUSE_COUNTRIES`. |
+| `INTERNETDATA_REFUSE_NETWORKS` | Networks refused, by AS number, such as `AS9009,AS212238`. |
+| `INTERNETDATA_REFUSE_COMPANIES` | Companies refused, each by its domain, such as `example.com`, or by its whole name when that has no comma. |
 
 ## How it decides
 
 - A member presses Verify and gets a link only they can see. It works for them alone, for 15 minutes.
-- A refused member sees what they're connected through, such as "You're connected through a VPN. Turn it off, then open your link again."
+- A refused member sees why, such as "You're connected through a VPN. Turn it off, then open your link again."
 - A relay, like iCloud Private Relay or a browser's built-in one, is a privacy feature rather than a way around a ban, so it's allowed unless you add `relay`. So are hosting networks, where cloud desktops connect from, unless you add `hosting`.
-- The mod channel gets each verdict and, for a VPN, its provider when your key answers it. It never gets the member's address.
+- The mod channel gets each verdict and what it rests on: a VPN's provider, or the network or company on your list. It never gets the member's address or their country.
+- What your key isn't answered refuses nobody, and the log says so once. Nor is anyone refused for a country that isn't known.
 - When the InternetData API doesn't answer within 2.5 seconds, or answers with an error, the member is verified and the mod channel says the check didn't run: a lookup never locks people out.
 - The page reads a member's address from `X-Forwarded-For` only as written by a proxy `TRUST_PROXY` names, so a member can't claim another address.
 
