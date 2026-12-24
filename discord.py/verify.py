@@ -76,7 +76,7 @@ def read_settings(env=os.environ):
         raise SystemExit("INTERNETDATA_REFUSE_COUNTRIES and INTERNETDATA_ALLOW_COUNTRIES are both set: set one of them")
     trust = [n.strip() for n in (env.get("TRUST_PROXY", "").strip() or "loopback").split(",") if n.strip()]
     try:
-        trusted = [n for name in trust for n in LOOPBACK.get(name) or [ipaddress.ip_network(name, strict=False)]]
+        trusted = [n for name in trust for n in LOOPBACK.get(name) or [proxy_range(name)]]
     except ValueError as err:
         raise SystemExit(f"TRUST_PROXY takes loopback, addresses and ranges: {err}") from None
     port = env.get("PORT", "").strip() or "3000"
@@ -98,6 +98,22 @@ def read_settings(env=os.environ):
         "refuse_networks": listed("INTERNETDATA_REFUSE_NETWORKS", "AS numbers, such as AS9009", network),
         "refuse_companies": listed("INTERNETDATA_REFUSE_COMPANIES", "companies", str.lower),
     }
+
+
+def proxy_range(name):
+    """One entry of TRUST_PROXY as Express reads it: a range may have host bits set, and never holds every address."""
+    network = ipaddress.ip_network(name, strict=False)
+    mapped = unmapped(network.network_address)
+    if mapped is not network.network_address and network.prefixlen >= 96:
+        network = ipaddress.ip_network((mapped, network.prefixlen - 96))
+    if network.prefixlen == 0:
+        raise ValueError(f"{name} is every address, so a member could choose the one looked up")
+    return network
+
+
+def unmapped(address):
+    """The IPv4 address in one a dual-stack proxy writes as ::ffff:10.0.0.5, and any other as it is."""
+    return getattr(address, "ipv4_mapped", None) or address
 
 
 class NamedTransport(httpx.AsyncBaseTransport):
@@ -142,14 +158,12 @@ def client_address(peer, forwarded, trusted):
     hops = [peer] + [h.strip() for h in reversed((forwarded or "").split(",")) if h.strip()]
     for hop in hops:
         try:
-            address = ipaddress.ip_address(hop)
-            # A dual-stack proxy names its IPv4 neighbor as ::ffff:10.0.0.5.
-            address = getattr(address, "ipv4_mapped", None) or address
+            address = unmapped(ipaddress.ip_address(hop))
         except ValueError:
             return None
         if not any(address in network for network in trusted):
-            return hop
-    return hops[-1]
+            break
+    return str(address)
 
 
 def decide(result, settings):

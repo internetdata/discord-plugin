@@ -312,13 +312,16 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(read_settings({**self.ENV, "INTERNETDATA_ALLOW_COUNTRIES": "UK"})["allow_countries"], ["GB"])
 
     def test_a_proxys_range_is_read_as_express_does(self):
-        read = read_settings({**self.ENV, "TRUST_PROXY": "loopback, 172.17.0.1/16"})
-        self.assertIn(ipaddress.ip_network("172.17.0.0/16"), read["trust_proxy"])
+        read = read_settings({**self.ENV, "TRUST_PROXY": "loopback, 172.17.0.1/16, ::ffff:10.0.0.5, 2001:db8::1/64"})
+        for name in ("127.0.0.0/8", "172.17.0.0/16", "10.0.0.5/32", "2001:db8::/64"):
+            self.assertIn(ipaddress.ip_network(name), read["trust_proxy"])
 
     def test_one_that_cannot_be_used_stops_the_start(self):
         for more, message in (
             ({"PORT": "http"}, "PORT is http"),
             ({"TRUST_PROXY": "localhost"}, "TRUST_PROXY takes loopback, addresses and ranges"),
+            ({"TRUST_PROXY": "172.17.0.1/0"}, "172.17.0.1/0 is every address"),
+            ({"TRUST_PROXY": "::ffff:10.0.0.5/96"}, "is every address"),
             ({"INTERNETDATA_REFUSE": "vpns"}, "INTERNETDATA_REFUSE names vpns; it takes vpn, tor"),
             ({"INTERNETDATA_REFUSE_COUNTRIES": "Cuba"}, "INTERNETDATA_REFUSE_COUNTRIES names Cuba"),
             ({"INTERNETDATA_REFUSE_NETWORKS": "M247"}, "INTERNETDATA_REFUSE_NETWORKS names M247"),
@@ -335,6 +338,8 @@ class BotTest(unittest.TestCase):
     def test_a_proxy_named_as_ipv4_in_ipv6_is_trusted_as_the_ipv4(self):
         trusted = [ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("10.0.0.0/8")]
         self.assertEqual(client_address("127.0.0.1", "8.8.8.8, ::ffff:10.0.0.5", trusted), "8.8.8.8")
+        self.assertEqual(client_address("127.0.0.1", "::ffff:8.8.8.8", trusted), "8.8.8.8")
+        self.assertEqual(client_address("::ffff:127.0.0.1", "", trusted), "127.0.0.1")
 
     def test_a_link_the_node_version_signed_is_no_link_here(self):
         for unit, reads in ((1, MEMBER), (1000, None)):
