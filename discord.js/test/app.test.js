@@ -130,7 +130,7 @@ test('a clean address gets the role, and the mod channel hears it', async () => 
     assert.equal(roleCall().path, `/api/v10/guilds/${settings.guildId}/members/${MEMBER}/roles/${settings.roleId}`);
     assert.equal(modPost().body.content, `<@${MEMBER}> verified`);
     assert.deepEqual(modPost().body.allowed_mentions, { parse: [] });
-    assert.match(calls.find((c) => c.method === 'LOOKUP').agent, /^internetdata-discord\/1\.0\.0 internetdata-nodejs\//);
+    assert.match(calls.find((c) => c.method === 'LOOKUP').agent, /^internetdata-discord\/1\.0\.1 internetdata-nodejs\//);
 });
 
 test('a VPN is refused, and the mod channel names its provider but never the address', async () => {

@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Routes } from 'discord.js';
 
 // The example's own version, held to CHANGELOG.md's newest by check.sh. The User-Agent names it first.
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 export const USER_AGENT = `internetdata-discord/${VERSION}`;
 
 // Each signal a server can refuse, the flags that raise it, and how a message names it.
