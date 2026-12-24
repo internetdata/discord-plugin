@@ -16,19 +16,27 @@ def create_app(settings, http, lookups):
     # who left and rejoined has lost it, and holds the same link.
     settled = {}
 
+    def forget(link, entry):
+        if settled.get(link) is entry:
+            del settled[link]
+
     async def settle_link(link, user_id, verdict):
-        note, done = settled.get(link, (None, None))
+        before = settled.get(link)
         # Shielded: a member who closes the page has still been verified.
-        if note == verdict["note"]:
-            await asyncio.shield(done)
-            await asyncio.shield(settle(http, settings, user_id, verdict, tell=False))
+        if before is not None and before[0] == verdict["note"]:
+            if await asyncio.shield(before[1]):
+                await asyncio.shield(settle(http, settings, user_id, verdict, tell=False))
+                return
+            # Discord didn't take that open's message, so the first open to get here sends it, and any other waits on it.
+            forget(link, before)
+            await settle_link(link, user_id, verdict)
             return
-        done = asyncio.ensure_future(settle(http, settings, user_id, verdict))
-        settled[link] = (verdict["note"], done)
+        entry = (verdict["note"], asyncio.ensure_future(settle(http, settings, user_id, verdict)))
+        settled[link] = entry
         asyncio.get_running_loop().call_later(LINK_TTL_S, settled.pop, link, None)
         # A message Discord didn't take is sent again at the next open.
-        if not await asyncio.shield(done):
-            settled.pop(link, None)
+        if not await asyncio.shield(entry[1]):
+            forget(link, entry)
 
     async def verify(request):
         user_id = read_link(settings["secret"], request.query)

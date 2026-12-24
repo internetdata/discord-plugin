@@ -4,7 +4,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { REST } from 'discord.js';
 import { InternetData } from '@internetdata/internetdata';
 import { createApp } from '../src/app.js';
-import { makeLink, namedFetch, readSettings } from '../src/verify.js';
+import { makeLink, namedFetch, readSettings, VERSION } from '../src/verify.js';
 
 const MEMBER = '123456789012345678';
 const RULES = {
@@ -80,6 +80,7 @@ before(async () => {
                 return;
             }
             res.writeHead(postFails ? 403 : 200, { 'Content-Type': 'application/json' }).end('{"id":"1"}');
+            postFails = postFails === 'once' ? false : postFails;
         });
     });
     api = await listen((req, res) => {
@@ -130,7 +131,8 @@ test('a clean address gets the role, and the mod channel hears it', async () => 
     assert.equal(roleCall().path, `/api/v10/guilds/${settings.guildId}/members/${MEMBER}/roles/${settings.roleId}`);
     assert.equal(modPost().body.content, `<@${MEMBER}> verified`);
     assert.deepEqual(modPost().body.allowed_mentions, { parse: [] });
-    assert.match(calls.find((c) => c.method === 'LOOKUP').agent, /^internetdata-discord\/1\.0\.1 internetdata-nodejs\//);
+    const { agent } = calls.find((c) => c.method === 'LOOKUP');
+    assert.ok(agent.startsWith(`internetdata-discord/${VERSION} internetdata-nodejs/`), agent);
 });
 
 test('a VPN is refused, and the mod channel names its provider but never the address', async () => {
@@ -274,6 +276,15 @@ test('a message the mod channel didn\'t take is sent again at the next open', as
     assert.equal((await open('8.8.8.8')).status, 200);
     postFails = false;
     for (let i = 0; i < 2; i += 1) assert.equal((await open('8.8.8.8')).status, 200);
+    assert.equal(calls.filter((c) => c.path === modPath).length, 2);
+});
+
+test('of opens at once, the next sends the message Discord didn\'t take from the first, and only that one', async () => {
+    postFails = 'once';
+    const opened = await Promise.all([open('8.8.8.8'), open('8.8.8.8'), open('8.8.8.8')]);
+    assert.deepEqual(opened.map((o) => o.status), [200, 200, 200]);
+    assert.equal(calls.filter((c) => c.path === modPath).length, 2);
+    assert.equal((await open('8.8.8.8')).status, 200);
     assert.equal(calls.filter((c) => c.path === modPath).length, 2);
 });
 

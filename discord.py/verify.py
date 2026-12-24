@@ -75,6 +75,10 @@ def read_settings(env=os.environ):
     if refuse_countries and allow_countries:
         raise SystemExit("INTERNETDATA_REFUSE_COUNTRIES and INTERNETDATA_ALLOW_COUNTRIES are both set: set one of them")
     trust = [n.strip() for n in (env.get("TRUST_PROXY", "").strip() or "loopback").split(",") if n.strip()]
+    try:
+        trusted = [n for name in trust for n in LOOPBACK.get(name) or [ipaddress.ip_network(name, strict=False)]]
+    except ValueError as err:
+        raise SystemExit(f"TRUST_PROXY takes loopback, addresses and ranges: {err}") from None
     port = env.get("PORT", "").strip() or "3000"
     if not re.fullmatch(r"[0-9]{1,5}", port) or not 0 < int(port) < 65536:
         raise SystemExit(f"PORT is {port}, not a port")
@@ -87,7 +91,7 @@ def read_settings(env=os.environ):
         "secret": need("LINK_SECRET"),
         "public_url": need("PUBLIC_URL").rstrip("/"),
         "port": int(port),
-        "trust_proxy": [network for name in trust for network in LOOPBACK.get(name) or [ipaddress.ip_network(name)]],
+        "trust_proxy": trusted,
         "refuse": DEFAULT_REFUSE if env.get("INTERNETDATA_REFUSE") is None else refuse,
         "refuse_countries": refuse_countries,
         "allow_countries": allow_countries,
@@ -120,7 +124,9 @@ def read_link(secret, query, now=None):
     u, e, s = query.get("u", ""), query.get("e", ""), query.get("s", "")
     if not re.fullmatch(r"\d{17,20}", u) or not re.fullmatch(r"\d+", e):
         return None
-    if int(e) < (now if now is not None else time.time()):
+    left = int(e) - (now if now is not None else time.time())
+    # The Node.js version signs milliseconds, which would read here as a link that lasts for ages.
+    if left < 0 or left > 2 * LINK_TTL_S:
         return None
     return int(u) if hmac.compare_digest(_sign(secret, u, e), s) else None
 
@@ -137,6 +143,8 @@ def client_address(peer, forwarded, trusted):
     for hop in hops:
         try:
             address = ipaddress.ip_address(hop)
+            # A dual-stack proxy names its IPv4 neighbor as ::ffff:10.0.0.5.
+            address = getattr(address, "ipv4_mapped", None) or address
         except ValueError:
             return None
         if not any(address in network for network in trusted):

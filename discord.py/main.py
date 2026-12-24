@@ -17,10 +17,15 @@ from page import create_app
 from verify import NamedTransport, read_settings
 
 
+def new_client():
+    # The bot needs no privileged intent: members ask for their link with the Verify button.
+    return discord.Client(intents=discord.Intents(guilds=True))
+
+
 async def main():
     load_dotenv()
     settings = read_settings()
-    bot = discord.Client(intents=discord.Intents.none() | discord.Intents.guilds)
+    bot = new_client()
     if sys.argv[1:2] == ["post-button"]:
         await post_button(bot, settings, sys.argv[2:])
         return

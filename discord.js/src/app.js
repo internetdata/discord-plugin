@@ -14,18 +14,26 @@ export function createApp({ settings, rest, client }) {
     // opens at once don't lose its message. The role is granted at every open, which Discord takes again: a member
     // who left and rejoined has lost it, and holds the same link.
     const settled = new Map();
+    const forget = (link, entry) => {
+        if (settled.get(link) === entry) settled.delete(link);
+    };
     const settleLink = async (link, userId, verdict) => {
         const before = settled.get(link);
         if (before?.note === verdict.note) {
-            await before.done;
-            await settle(rest, settings, userId, verdict, false);
+            if (await before.done) {
+                await settle(rest, settings, userId, verdict, false);
+                return;
+            }
+            // Discord didn't take that open's message, so the first open to get here sends it, and any other waits on it.
+            forget(link, before);
+            await settleLink(link, userId, verdict);
             return;
         }
-        const done = settle(rest, settings, userId, verdict);
-        settled.set(link, { note: verdict.note, done });
+        const entry = { note: verdict.note, done: settle(rest, settings, userId, verdict) };
+        settled.set(link, entry);
         setTimeout(() => settled.delete(link), LINK_TTL_MS).unref();
         // A message Discord didn't take is sent again at the next open.
-        if (!await done) settled.delete(link);
+        if (!await entry.done) forget(link, entry);
     };
 
     const check = internetdata({ client });

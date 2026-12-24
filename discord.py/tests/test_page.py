@@ -13,8 +13,9 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 from internetdata.aio import AsyncInternetData
 
+from main import new_client
 from page import create_app
-from verify import NamedTransport, make_link, read_settings
+from verify import VERSION, NamedTransport, _sign, client_address, make_link, read_link, read_settings
 
 MEMBER = 123456789012345678
 SETTINGS = {
@@ -110,7 +111,9 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
             status = 403 if self.role_fails else 204
             self.role_fails = self.role_fails is True
             return web.Response(status=status)
-        return web.json_response({"id": "1"}, status=403 if self.post_fails else 200)
+        status = 403 if self.post_fails else 200
+        self.post_fails = self.post_fails is True
+        return web.json_response({"id": "1"}, status=status)
 
     async def api(self, request):
         ip = request.path.rsplit("/", 1)[-1]
@@ -142,7 +145,7 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.mod_post()["body"]["content"], f"<@{MEMBER}> verified")
         self.assertEqual(self.mod_post()["body"]["allowed_mentions"]["parse"], [])
         agent = next(c for c in self.calls if c["method"] == "LOOKUP")["agent"]
-        self.assertRegex(agent, r"^internetdata-discord/1\.0\.1 internetdata-python/")
+        self.assertTrue(agent.startswith(f"internetdata-discord/{VERSION} internetdata-python/"), agent)
 
     async def test_vpn_is_refused_and_the_mod_channel_names_its_provider_but_never_the_address(self):
         status, text = await self.open("45.83.91.1")
@@ -255,6 +258,15 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.open("8.8.8.8"))[0], 200)
         self.assertEqual(len([c for c in self.calls if c["method"] == "POST"]), 2)
 
+    async def test_of_opens_at_once_the_next_sends_the_message_discord_did_not_take_and_only_that_one(self):
+        self.post_fails = "once"
+        with redirect_stdout(StringIO()):
+            opened = await asyncio.gather(*(self.open("8.8.8.8") for _ in range(3)))
+        self.assertEqual([status for status, _ in opened], [200, 200, 200])
+        self.assertEqual(len([c for c in self.calls if c["method"] == "POST"]), 2)
+        self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+        self.assertEqual(len([c for c in self.calls if c["method"] == "POST"]), 2)
+
     async def test_role_discord_refuses_to_grant_can_be_tried_again(self):
         self.role_fails = True
         with redirect_stdout(StringIO()):
@@ -299,9 +311,14 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(read_settings({**self.ENV, "PORT": ""})["port"], 3000)
         self.assertEqual(read_settings({**self.ENV, "INTERNETDATA_ALLOW_COUNTRIES": "UK"})["allow_countries"], ["GB"])
 
+    def test_a_proxys_range_is_read_as_express_does(self):
+        read = read_settings({**self.ENV, "TRUST_PROXY": "loopback, 172.17.0.1/16"})
+        self.assertIn(ipaddress.ip_network("172.17.0.0/16"), read["trust_proxy"])
+
     def test_one_that_cannot_be_used_stops_the_start(self):
         for more, message in (
             ({"PORT": "http"}, "PORT is http"),
+            ({"TRUST_PROXY": "localhost"}, "TRUST_PROXY takes loopback, addresses and ranges"),
             ({"INTERNETDATA_REFUSE": "vpns"}, "INTERNETDATA_REFUSE names vpns; it takes vpn, tor"),
             ({"INTERNETDATA_REFUSE_COUNTRIES": "Cuba"}, "INTERNETDATA_REFUSE_COUNTRIES names Cuba"),
             ({"INTERNETDATA_REFUSE_NETWORKS": "M247"}, "INTERNETDATA_REFUSE_NETWORKS names M247"),
@@ -309,6 +326,21 @@ class SettingsTest(unittest.TestCase):
         ):
             with self.assertRaisesRegex(SystemExit, message):
                 read_settings({**self.ENV, **more})
+
+
+class BotTest(unittest.TestCase):
+    def test_the_bot_can_be_made(self):
+        self.assertTrue(new_client().intents.guilds)
+
+    def test_a_proxy_named_as_ipv4_in_ipv6_is_trusted_as_the_ipv4(self):
+        trusted = [ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("10.0.0.0/8")]
+        self.assertEqual(client_address("127.0.0.1", "8.8.8.8, ::ffff:10.0.0.5", trusted), "8.8.8.8")
+
+    def test_a_link_the_node_version_signed_is_no_link_here(self):
+        for unit, reads in ((1, MEMBER), (1000, None)):
+            expires = int(time.time() + 600) * unit
+            query = {"u": str(MEMBER), "e": str(expires), "s": _sign("s", MEMBER, expires)}
+            self.assertEqual(read_link("s", query), reads)
 
 
 if __name__ == "__main__":
