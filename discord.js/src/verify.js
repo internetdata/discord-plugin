@@ -191,8 +191,9 @@ export function judge(settings, lookup) {
     return { refuse: false, note: through ? `verified, through ${through}, which is allowed` : 'verified' };
 }
 
-// Grants the role or withholds it, and tells the mod channel either way, unless it has heard already. The
-// address itself is never posted: moderators see the verdict and what it rests on, not where the member is.
+// Grants the role or withholds it, and tells the mod channel either way, unless it has heard already.
+// Answers whether the channel knows. The address itself is never posted: moderators see the verdict and what it
+// rests on, not where the member is.
 export async function settle(rest, settings, userId, { refuse, note }, tell = true) {
     if (!refuse) {
         await rest.put(Routes.guildMemberRole(settings.guildId, userId, settings.roleId), {
@@ -200,9 +201,12 @@ export async function settle(rest, settings, userId, { refuse, note }, tell = tr
         });
     }
     if (!tell) {
-        return;
+        return true;
     }
-    await rest.post(Routes.channelMessages(settings.modChannelId), {
+    return rest.post(Routes.channelMessages(settings.modChannelId), {
         body: { content: `<@${userId}> ${note}`, allowed_mentions: { parse: [] } },
-    }).catch((err) => console.error(`couldn't post to the mod channel: ${err.message}`));
+    }).then(() => true, (err) => {
+        console.error(`couldn't post to the mod channel: ${err.message}`);
+        return false;
+    });
 }

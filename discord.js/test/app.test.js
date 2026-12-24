@@ -49,6 +49,7 @@ const ANSWERS = {
 };
 
 let roleFails = false;
+let postFails = false;
 let discord;
 let api;
 let apiDown = false;
@@ -78,7 +79,7 @@ before(async () => {
                 roleFails = roleFails === 'once' ? false : roleFails;
                 return;
             }
-            res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"id":"1"}');
+            res.writeHead(postFails ? 403 : 200, { 'Content-Type': 'application/json' }).end('{"id":"1"}');
         });
     });
     api = await listen((req, res) => {
@@ -266,6 +267,14 @@ test('of two opens at once, one whose role Discord refuses never hides the other
     assert.equal(opened.some((o) => o.status === 200), modPost() !== undefined);
     assert.equal((await open('8.8.8.8')).status, 200);
     assert.equal(calls.filter((c) => c.path === modPath).length, 1);
+});
+
+test('a message the mod channel didn\'t take is sent again at the next open', async () => {
+    postFails = true;
+    assert.equal((await open('8.8.8.8')).status, 200);
+    postFails = false;
+    for (let i = 0; i < 2; i += 1) assert.equal((await open('8.8.8.8')).status, 200);
+    assert.equal(calls.filter((c) => c.path === modPath).length, 2);
 });
 
 test('a role Discord refuses to grant can be tried again', async () => {

@@ -234,13 +234,14 @@ def judge(settings, result, error):
 
 
 async def settle(http, settings, user_id, verdict, tell=True):
-    """Grants the role or withholds it, and tells the mod channel either way, unless it has heard already. The
-    address itself is never posted: moderators see the verdict and what it rests on, not where the member is."""
+    """Grants the role or withholds it, and tells the mod channel either way, unless it has heard already.
+    Answers whether the channel knows. The address itself is never posted: moderators see the verdict and what it
+    rests on, not where the member is."""
     note = verdict["note"]
     if not verdict["refuse"]:
         await http.add_role(settings["guild_id"], user_id, settings["role_id"], reason=f"{USER_AGENT}: {note}")
     if not tell:
-        return
+        return True
     try:
         message = handle_message_parameters(
             content=f"<@{user_id}> {note}", allowed_mentions=discord.AllowedMentions.none(),
@@ -249,3 +250,5 @@ async def settle(http, settings, user_id, verdict, tell=True):
             await http.send_message(settings["mod_channel_id"], params=params)
     except Exception as err:  # The member is already settled, whatever became of the note.
         print(f"couldn't post to the mod channel: {err}")
+        return False
+    return True

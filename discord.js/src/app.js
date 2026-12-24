@@ -24,7 +24,8 @@ export function createApp({ settings, rest, client }) {
         const done = settle(rest, settings, userId, verdict);
         settled.set(link, { note: verdict.note, done });
         setTimeout(() => settled.delete(link), LINK_TTL_MS).unref();
-        await done;
+        // A message Discord didn't take is sent again at the next open.
+        if (!await done) settled.delete(link);
     };
 
     const check = internetdata({ client });

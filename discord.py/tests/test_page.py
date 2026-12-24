@@ -68,6 +68,7 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         self.calls = []
         self.api_down = False
         self.role_fails = False
+        self.post_fails = False
         self.link = make_link(SETTINGS, MEMBER, time.time() + next(self.links))
         # A stand-in for Discord's REST API, recording each call. It answers a role grant 204 with no
         # body, as Discord does, and a message with the message.
@@ -109,7 +110,7 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
             status = 403 if self.role_fails else 204
             self.role_fails = self.role_fails is True
             return web.Response(status=status)
-        return web.json_response({"id": "1"})
+        return web.json_response({"id": "1"}, status=403 if self.post_fails else 200)
 
     async def api(self, request):
         ip = request.path.rsplit("/", 1)[-1]
@@ -244,6 +245,15 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(any(status == 200 for status, _ in opened), self.mod_post() is not None)
         self.assertEqual((await self.open("8.8.8.8"))[0], 200)
         self.assertEqual(len([c for c in self.calls if c["method"] == "POST"]), 1)
+
+    async def test_a_message_the_mod_channel_did_not_take_is_sent_again_at_the_next_open(self):
+        self.post_fails = True
+        with redirect_stdout(StringIO()):
+            self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+        self.post_fails = False
+        for _ in range(2):
+            self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+        self.assertEqual(len([c for c in self.calls if c["method"] == "POST"]), 2)
 
     async def test_role_discord_refuses_to_grant_can_be_tried_again(self):
         self.role_fails = True

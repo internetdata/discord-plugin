@@ -26,7 +26,9 @@ def create_app(settings, http, lookups):
         done = asyncio.ensure_future(settle(http, settings, user_id, verdict))
         settled[link] = (verdict["note"], done)
         asyncio.get_running_loop().call_later(LINK_TTL_S, settled.pop, link, None)
-        await asyncio.shield(done)
+        # A message Discord didn't take is sent again at the next open.
+        if not await asyncio.shield(done):
+            settled.pop(link, None)
 
     async def verify(request):
         user_id = read_link(settings["secret"], request.query)
