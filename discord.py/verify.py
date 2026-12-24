@@ -16,8 +16,7 @@ from discord.http import handle_message_parameters
 VERSION = "1.0.0"
 USER_AGENT = f"internetdata-discord/{VERSION}"
 
-# Each signal a server can refuse, the flags that raise it, and how a message names it. A relay often runs on a
-# hosting network, as iCloud Private Relay does, so one is judged as a relay alone.
+# Each signal a server can refuse, the flags that raise it, and how a message names it.
 SIGNALS = {
     "vpn": (("is_vpn",), "a VPN"),
     "tor": (("is_tor",), "Tor"),
@@ -26,6 +25,9 @@ SIGNALS = {
     "hosting": (("is_hosting",), "a hosting network"),
     "smtp": (("is_smtp",), "a mail server"),
 }
+# Many addresses of iCloud Private Relay and company gateways are on hosting networks or seen in proxy pools as well, so
+# neither counts against a relay: `relay` alone says what becomes of its people.
+NOT_FOR_RELAYS = {"hosting", "proxy"}
 # The ones a member can switch off. From anywhere else they have to connect another way.
 SWITCHES_OFF = ("vpn", "tor", "relay", "proxy")
 
@@ -149,7 +151,7 @@ def decide(result, settings):
     refused."""
 
     def raised(signal):
-        if signal == "hosting" and result.is_relay:
+        if result.is_relay and signal in NOT_FOR_RELAYS:
             return False
         return any(getattr(result, flag) is True for flag in SIGNALS[signal][0])
 
@@ -231,12 +233,14 @@ def judge(settings, result, error):
     return {"refuse": False, "note": f"verified, through {through}, which is allowed" if through else "verified"}
 
 
-async def settle(http, settings, user_id, verdict):
-    """Grants the role or withholds it, and tells the mod channel either way. The address itself is
-    never posted: moderators see the verdict and what it rests on, not where the member is."""
+async def settle(http, settings, user_id, verdict, tell=True):
+    """Grants the role or withholds it, and tells the mod channel either way, unless it has heard already. The
+    address itself is never posted: moderators see the verdict and what it rests on, not where the member is."""
     note = verdict["note"]
     if not verdict["refuse"]:
         await http.add_role(settings["guild_id"], user_id, settings["role_id"], reason=f"{USER_AGENT}: {note}")
+    if not tell:
+        return
     try:
         message = handle_message_parameters(
             content=f"<@{user_id}> {note}", allowed_mentions=discord.AllowedMentions.none(),

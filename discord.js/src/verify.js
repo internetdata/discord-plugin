@@ -5,8 +5,7 @@ import { Routes } from 'discord.js';
 export const VERSION = '1.0.0';
 export const USER_AGENT = `internetdata-discord/${VERSION}`;
 
-// Each signal a server can refuse, the flags that raise it, and how a message names it. A relay often runs on a
-// hosting network, as iCloud Private Relay does, so one is judged as a relay alone.
+// Each signal a server can refuse, the flags that raise it, and how a message names it.
 const SIGNALS = {
     vpn: { flags: ['isVpn'], label: 'a VPN' },
     tor: { flags: ['isTor'], label: 'Tor' },
@@ -15,6 +14,9 @@ const SIGNALS = {
     hosting: { flags: ['isHosting'], label: 'a hosting network' },
     smtp: { flags: ['isSmtp'], label: 'a mail server' },
 };
+// Many addresses of iCloud Private Relay and company gateways are on hosting networks or seen in proxy pools as well, so
+// neither counts against a relay: `relay` alone says what becomes of its people.
+const NOT_FOR_RELAYS = new Set(['hosting', 'proxy']);
 // The ones a member can switch off. From anywhere else they have to connect another way.
 const SWITCHES_OFF = ['vpn', 'tor', 'relay', 'proxy'];
 
@@ -110,7 +112,7 @@ function sign(secret, userId, expires) {
 // or company. `unanswered` holds what the server refuses but the key isn't answered: that is unknown, never clean,
 // and refuses nobody. A bot whose operator vouches for the address, such as Googlebot, is never refused.
 export function decide(result, settings) {
-    const raised = (signal) => (signal !== 'hosting' || !result.isRelay)
+    const raised = (signal) => !(result.isRelay && NOT_FOR_RELAYS.has(signal))
         && SIGNALS[signal].flags.some((flag) => result[flag] === true);
     const unanswered = settings.refuse
         .filter((signal) => SIGNALS[signal].flags.every((flag) => result[flag] === undefined))
@@ -189,13 +191,16 @@ export function judge(settings, lookup) {
     return { refuse: false, note: through ? `verified, through ${through}, which is allowed` : 'verified' };
 }
 
-// Grants the role or withholds it, and tells the mod channel either way. The address itself is never
-// posted: moderators see the verdict and what it rests on, not where the member is.
-export async function settle(rest, settings, userId, { refuse, note }) {
+// Grants the role or withholds it, and tells the mod channel either way, unless it has heard already. The
+// address itself is never posted: moderators see the verdict and what it rests on, not where the member is.
+export async function settle(rest, settings, userId, { refuse, note }, tell = true) {
     if (!refuse) {
         await rest.put(Routes.guildMemberRole(settings.guildId, userId, settings.roleId), {
             reason: `${USER_AGENT}: ${note}`,
         });
+    }
+    if (!tell) {
+        return;
     }
     await rest.post(Routes.channelMessages(settings.modChannelId), {
         body: { content: `<@${userId}> ${note}`, allowed_mentions: { parse: [] } },

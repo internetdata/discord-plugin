@@ -39,7 +39,7 @@ const ANSWERS = {
     '8.8.8.8': PAID,
     '45.83.91.1': { ...PAID, is_vpn: true, vpn: { provider: 'nordvpn' } },
     '185.220.101.1': { ...PAID, is_tor: true },
-    '172.225.0.1': { ...PAID, is_relay: true, is_hosting: true },
+    '172.225.0.1': { ...PAID, is_relay: true, is_hosting: true, is_resproxy: true },
     '45.86.200.1': { ...PAID, is_ispproxy: true },
     '81.88.36.1': { ...PAID, is_hosting: true, is_smtp: true },
     '66.249.66.1': { ...PAID, is_hosting: true, is_bot: true, asn: google, bot: { provider: 'google', verified: true } },
@@ -73,7 +73,11 @@ before(async () => {
         req.on('end', () => {
             calls.push({ method: req.method, path: req.url, body: body ? JSON.parse(body) : undefined });
             // Discord answers a role grant 204 with no body, and a message with the message.
-            if (req.method === 'PUT') return void res.writeHead(roleFails ? 403 : 204).end();
+            if (req.method === 'PUT') {
+                res.writeHead(roleFails ? 403 : 204).end();
+                roleFails = roleFails === 'once' ? false : roleFails;
+                return;
+            }
             res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"id":"1"}');
         });
     });
@@ -247,6 +251,21 @@ test('reloading a link tells Discord nothing new, until the verdict changes', as
     assert.equal((await open('8.8.8.8')).status, 200);
     assert.equal(calls.filter((c) => c.path === modPath).length, 2);
     assert.ok(roleCall());
+});
+
+test('a member who left and rejoined gets the role again from the same link', async () => {
+    assert.equal((await open('8.8.8.8')).status, 200);
+    assert.equal((await open('8.8.8.8')).status, 200);
+    assert.equal(calls.filter((c) => c.method === 'PUT').length, 2);
+    assert.equal(calls.filter((c) => c.path === modPath).length, 1);
+});
+
+test('of two opens at once, one whose role Discord refuses never hides the other from the moderators', async () => {
+    roleFails = 'once';
+    const opened = await Promise.all([open('8.8.8.8'), open('8.8.8.8')]);
+    assert.equal(opened.some((o) => o.status === 200), modPost() !== undefined);
+    assert.equal((await open('8.8.8.8')).status, 200);
+    assert.equal(calls.filter((c) => c.path === modPath).length, 1);
 });
 
 test('a role Discord refuses to grant can be tried again', async () => {

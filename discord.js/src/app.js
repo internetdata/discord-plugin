@@ -10,14 +10,21 @@ export function createApp({ settings, rest, client }) {
     // X-Forwarded-For: a member's own copy of that header is never read.
     app.set('trust proxy', settings.trustProxy ?? 'loopback');
 
-    // What each link last came to, so that reloading one neither asks Discord again nor floods the mod channel.
+    // What each link last came to, and the settling of it, so that reloading one doesn't flood the mod channel and two
+    // opens at once don't lose its message. The role is granted at every open, which Discord takes again: a member
+    // who left and rejoined has lost it, and holds the same link.
     const settled = new Map();
-    const settleOnce = (link, userId, verdict) => {
-        if (settled.get(link)?.note !== verdict.note) {
-            settled.set(link, { note: verdict.note, done: settle(rest, settings, userId, verdict) });
-            setTimeout(() => settled.delete(link), LINK_TTL_MS).unref();
+    const settleLink = async (link, userId, verdict) => {
+        const before = settled.get(link);
+        if (before?.note === verdict.note) {
+            await before.done;
+            await settle(rest, settings, userId, verdict, false);
+            return;
         }
-        return settled.get(link).done;
+        const done = settle(rest, settings, userId, verdict);
+        settled.set(link, { note: verdict.note, done });
+        setTimeout(() => settled.delete(link), LINK_TTL_MS).unref();
+        await done;
     };
 
     const check = internetdata({ client });
@@ -32,7 +39,7 @@ export function createApp({ settings, rest, client }) {
     }, check, async (req, res) => {
         const verdict = judge(settings, req.internetdata);
         try {
-            await settleOnce(req.query.s, req.memberId, verdict);
+            await settleLink(req.query.s, req.memberId, verdict);
             res.status(verdict.refuse ? 403 : 200).type('html').send(page(verdict.member
                 ?? 'You\'re verified. You can close this page and go back to Discord.'));
         } catch (err) {

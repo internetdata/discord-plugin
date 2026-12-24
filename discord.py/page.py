@@ -11,14 +11,22 @@ REFUSED_LINK = "This link has expired or isn't yours. Ask the bot for a new one.
 
 
 def create_app(settings, http, lookups):
-    # What each link last came to, so that reloading one neither asks Discord again nor floods the mod channel.
+    # What each link last came to, and the settling of it, so that reloading one doesn't flood the mod channel and two
+    # opens at once don't lose its message. The role is granted at every open, which Discord takes again: a member
+    # who left and rejoined has lost it, and holds the same link.
     settled = {}
 
-    async def settle_once(link, user_id, verdict):
-        if link not in settled or settled[link][0] != verdict["note"]:
-            settled[link] = (verdict["note"], asyncio.ensure_future(settle(http, settings, user_id, verdict)))
-            asyncio.get_running_loop().call_later(LINK_TTL_S, settled.pop, link, None)
-        await asyncio.shield(settled[link][1])
+    async def settle_link(link, user_id, verdict):
+        note, done = settled.get(link, (None, None))
+        # Shielded: a member who closes the page has still been verified.
+        if note == verdict["note"]:
+            await asyncio.shield(done)
+            await asyncio.shield(settle(http, settings, user_id, verdict, tell=False))
+            return
+        done = asyncio.ensure_future(settle(http, settings, user_id, verdict))
+        settled[link] = (verdict["note"], done)
+        asyncio.get_running_loop().call_later(LINK_TTL_S, settled.pop, link, None)
+        await asyncio.shield(done)
 
     async def verify(request):
         user_id = read_link(settings["secret"], request.query)
@@ -35,7 +43,7 @@ def create_app(settings, http, lookups):
                 error = err
         verdict = judge(settings, result, error)
         try:
-            await settle_once(request.query["s"], user_id, verdict)
+            await settle_link(request.query["s"], user_id, verdict)
         except Exception as err:
             settled.pop(request.query["s"], None)
             print(f"couldn't settle {user_id}: {err}")
