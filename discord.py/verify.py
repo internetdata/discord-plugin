@@ -13,7 +13,7 @@ import httpx
 from discord.http import handle_message_parameters
 
 # The example's own version, held to CHANGELOG.md's newest by check.sh. The User-Agent names it first.
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 USER_AGENT = f"internetdata-discord/{VERSION}"
 
 # Each signal a server can refuse, the flags that raise it, and how a message names it.
