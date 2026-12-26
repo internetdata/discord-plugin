@@ -1,6 +1,6 @@
 import express from 'express';
 import { internetdata } from 'internetdata-express';
-import { judge, LINK_TTL_MS, readLink, settle } from './verify.js';
+import { judge, LINK_TTL_MS, readLink, settle, withoutPort } from './verify.js';
 
 // The verification page. Discord never shows a bot a member's address, so the member opens this page,
 // which sees it, looks it up, and has the bot grant the role or withhold it.
@@ -9,6 +9,11 @@ export function createApp({ settings, rest, client }) {
     // Only the proxies settings.trustProxy names may say where a member connects from, through
     // X-Forwarded-For: a member's own copy of that header is never read.
     app.set('trust proxy', settings.trustProxy ?? 'loopback');
+    app.use((req, res, next) => {
+        const forwarded = req.headers['x-forwarded-for'];
+        if (forwarded) req.headers['x-forwarded-for'] = forwarded.split(',').map(withoutPort).join(', ');
+        next();
+    });
 
     // What each link last came to, and the settling of it, so that reloading one doesn't flood the mod channel and two
     // opens at once don't lose its message. The role is granted at every open, which Discord takes again: a member

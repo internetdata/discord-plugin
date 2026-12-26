@@ -14,10 +14,10 @@
         "test": "node --test"
     },
     "dependencies": {
-        "@internetdata/internetdata": "^3.7.0",
+        "@internetdata/internetdata": "^3.9.0",
         "discord.js": "^14.28.1",
         "dotenv": "^18.0.10",
         "express": "^5.3.0",
-        "internetdata-express": "^2.0.10"
+        "internetdata-express": "^2.0.15"
     }
 }

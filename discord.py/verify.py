@@ -16,20 +16,24 @@ from discord.http import handle_message_parameters
 VERSION = "1.0.2"
 USER_AGENT = f"internetdata-discord/{VERSION}"
 
+# The two kinds of proxy that a phone running a proxy app is seen as. The rest are servers, on whatever network.
+PHONE_FLAGS = ("is_resproxy", "is_mobproxy")
+
 # Each signal a server can refuse, the flags that raise it, and how a message names it.
 SIGNALS = {
     "vpn": (("is_vpn",), "a VPN"),
     "tor": (("is_tor",), "Tor"),
     "relay": (("is_relay",), "a privacy relay"),
-    "proxy": (("is_resproxy", "is_dcproxy", "is_ispproxy", "is_mobproxy", "is_pubproxy"), "a proxy"),
+    "proxy": (("is_dcproxy", "is_ispproxy", "is_pubproxy", *PHONE_FLAGS), "a proxy"),
+    "phoneproxy": (PHONE_FLAGS, "a proxy on a phone network"),
     "hosting": (("is_hosting",), "a hosting network"),
     "smtp": (("is_smtp",), "a mail server"),
 }
 # Many addresses of iCloud Private Relay and company gateways are on hosting networks or seen in proxy pools as well, so
 # neither counts against a relay: `relay` alone says what becomes of its people.
-NOT_FOR_RELAYS = {"hosting", "proxy"}
+NOT_FOR_RELAYS = {"hosting", "proxy", "phoneproxy"}
 # The ones a member can switch off. From anywhere else they have to connect another way.
-SWITCHES_OFF = ("vpn", "tor", "relay", "proxy")
+SWITCHES_OFF = ("vpn", "tor", "relay", "proxy", "phoneproxy")
 
 # A relay (iCloud Private Relay, a browser's built-in proxy) is a privacy feature, not a way round a ban,
 # so it is allowed unless a server refuses it. So is hosting, where cloud desktops connect from.
@@ -152,13 +156,20 @@ def _sign(secret, user_id, expires):
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
+def without_port(entry):
+    """The address in one entry of X-Forwarded-For, which some proxies, Azure's Application Gateway among them, write
+    with a port, and an IPv6 one in brackets."""
+    written = re.fullmatch(r"\[([^\]]*)\](?::\d+)?|(\d+(?:\.\d+){3}):\d+", entry)
+    return written.group(1) or written.group(2) or "" if written else entry
+
+
 def client_address(peer, forwarded, trusted):
     """The member's address: the peer, or, when the peer is a proxy TRUST_PROXY names, X-Forwarded-For
     walked from the right past each such proxy. A member's own copy of the header is never read."""
     hops = [peer] + [h.strip() for h in reversed((forwarded or "").split(",")) if h.strip()]
     for hop in hops:
         try:
-            address = unmapped(ipaddress.ip_address(hop))
+            address = unmapped(ipaddress.ip_address(without_port(hop)))
         except ValueError:
             return None
         if not any(address in network for network in trusted):
@@ -172,10 +183,15 @@ def decide(result, settings):
     never clean, and refuses nobody. A bot whose operator vouches for the address, such as Googlebot, is never
     refused."""
 
+    # A phone network puts thousands of people behind one address, and one phone with a proxy app marks it for all of
+    # them, so there `proxy` leaves the two kinds a phone can be to `phoneproxy`.
     def raised(signal):
         if result.is_relay and signal in NOT_FOR_RELAYS:
             return False
-        return any(getattr(result, flag) is True for flag in SIGNALS[signal][0])
+        if signal == "phoneproxy" and not result.is_carrier:
+            return False
+        elsewhere = PHONE_FLAGS if signal == "proxy" and result.is_carrier else ()
+        return any(getattr(result, flag) is True for flag in SIGNALS[signal][0] if flag not in elsewhere)
 
     refuse = settings["refuse"]
     unanswered = [SIGNALS[s][1] for s in refuse if all(getattr(result, flag) is None for flag in SIGNALS[s][0])]

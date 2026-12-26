@@ -29,7 +29,7 @@ const FREE = {
 };
 const PAID = {
     ...FREE, is_vpn: false, is_hosting: false, is_smtp: false, is_bot: false, is_resproxy: false, is_dcproxy: false,
-    is_ispproxy: false, is_mobproxy: false, is_pubproxy: false, vpn: {}, bot: {},
+    is_ispproxy: false, is_mobproxy: false, is_pubproxy: false, is_carrier: false, vpn: {}, bot: {},
     company: { name: 'Comcast Cable, LLC', domain: 'comcast.com', type: 'isp', country: 'US' },
 };
 const sweden = { ...FREE.location, continent: 'EU', continent_name: 'Europe', country: 'SE', country_name: 'Sweden' };
@@ -41,6 +41,8 @@ const ANSWERS = {
     '185.220.101.1': { ...PAID, is_tor: true },
     '172.225.0.1': { ...PAID, is_relay: true, is_hosting: true, is_resproxy: true },
     '45.86.200.1': { ...PAID, is_ispproxy: true },
+    '172.58.0.1': { ...PAID, is_carrier: true, is_resproxy: true, is_mobproxy: true },
+    '172.58.0.2': { ...PAID, is_carrier: true, is_mobproxy: true, is_dcproxy: true },
     '81.88.36.1': { ...PAID, is_hosting: true, is_smtp: true },
     '66.249.66.1': { ...PAID, is_hosting: true, is_bot: true, asn: google, bot: { provider: 'google', verified: true } },
     '194.71.11.1': { ...PAID, location: sweden },
@@ -159,6 +161,24 @@ test('a privacy relay is allowed, and said so', async () => {
 test('an ISP proxy is a proxy', async () => {
     assert.equal((await open('45.86.200.1')).status, 403);
     assert.match(modPost().body.content, /refused: connected through a proxy$/);
+});
+
+test('a phone network\'s proxy is refused only as phoneproxy, a proxy server there by default', async () => {
+    assert.equal((await open('172.58.0.1')).status, 200);
+    assert.match(modPost().body.content, /verified, through a proxy on a phone network, which is allowed$/);
+    assert.equal((await open('172.58.0.2')).status, 403);
+    settings.refuse = ['phoneproxy'];
+    calls = [];
+    assert.equal((await open('172.58.0.1')).status, 403);
+    assert.match(modPost().body.content, /refused: connected through a proxy on a phone network$/);
+});
+
+test('an address that a proxy writes with its port is looked up without it', async () => {
+    for (const written of ['45.83.91.1:52110', '[::ffff:45.83.91.1]:52110']) {
+        calls = [];
+        assert.equal((await open(written)).status, 403, written);
+        assert.match(calls.find((c) => c.method === 'LOOKUP').ip, /^(::ffff:)?45\.83\.91\.1$/);
+    }
 });
 
 test('hosting and mail servers are refused only when a server says so, and never a relay with them', async () => {

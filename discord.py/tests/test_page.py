@@ -39,7 +39,8 @@ FREE = {
 }
 PAID = {
     **FREE, "is_vpn": False, "is_hosting": False, "is_smtp": False, "is_bot": False, "is_resproxy": False,
-    "is_dcproxy": False, "is_ispproxy": False, "is_mobproxy": False, "is_pubproxy": False, "vpn": {}, "bot": {},
+    "is_dcproxy": False, "is_ispproxy": False, "is_mobproxy": False, "is_pubproxy": False, "is_carrier": False,
+    "vpn": {}, "bot": {},
     "company": {"name": "Comcast Cable, LLC", "domain": "comcast.com", "type": "isp", "country": "US"},
 }
 SWEDEN = {**FREE["location"], "continent": "EU", "continent_name": "Europe", "country": "SE", "country_name": "Sweden"}
@@ -51,6 +52,8 @@ ANSWERS = {
     "185.220.101.1": {**PAID, "is_tor": True},
     "172.225.0.1": {**PAID, "is_relay": True, "is_hosting": True, "is_resproxy": True},
     "45.86.200.1": {**PAID, "is_ispproxy": True},
+    "172.58.0.1": {**PAID, "is_carrier": True, "is_resproxy": True, "is_mobproxy": True},
+    "172.58.0.2": {**PAID, "is_carrier": True, "is_mobproxy": True, "is_dcproxy": True},
     "81.88.36.1": {**PAID, "is_hosting": True, "is_smtp": True},
     "66.249.66.1": {
         **PAID, "is_hosting": True, "is_bot": True, "asn": GOOGLE, "bot": {"provider": "google", "verified": True},
@@ -168,6 +171,16 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
     async def test_isp_proxy_is_a_proxy(self):
         self.assertEqual((await self.open("45.86.200.1"))[0], 403)
         self.assertTrue(self.mod_post()["body"]["content"].endswith("refused: connected through a proxy"))
+
+    async def test_a_phone_networks_proxy_is_refused_only_as_phoneproxy_a_proxy_server_there_by_default(self):
+        self.assertEqual((await self.open("172.58.0.1"))[0], 200)
+        allowed = "verified, through a proxy on a phone network, which is allowed"
+        self.assertTrue(self.mod_post()["body"]["content"].endswith(allowed))
+        self.assertEqual((await self.open("172.58.0.2"))[0], 403)
+        self.settings["refuse"] = ("phoneproxy",)
+        self.calls.clear()
+        self.assertEqual((await self.open("172.58.0.1"))[0], 403)
+        self.assertTrue(self.mod_post()["body"]["content"].endswith("connected through a proxy on a phone network"))
 
     async def test_hosting_and_mail_servers_are_refused_only_when_a_server_says_so_and_never_a_relay_with_them(self):
         self.assertEqual((await self.open("81.88.36.1"))[0], 200)
@@ -340,6 +353,9 @@ class BotTest(unittest.TestCase):
         self.assertEqual(client_address("127.0.0.1", "8.8.8.8, ::ffff:10.0.0.5", trusted), "8.8.8.8")
         self.assertEqual(client_address("127.0.0.1", "::ffff:8.8.8.8", trusted), "8.8.8.8")
         self.assertEqual(client_address("::ffff:127.0.0.1", "", trusted), "127.0.0.1")
+        self.assertEqual(client_address("127.0.0.1", "8.8.8.8:52110, 10.0.0.5:443", trusted), "8.8.8.8")
+        self.assertEqual(client_address("127.0.0.1", "[2001:db8::1]:52110", trusted), "2001:db8::1")
+        self.assertIsNone(client_address("127.0.0.1", "[]", trusted))
 
     def test_a_link_the_node_version_signed_is_no_link_here(self):
         for unit, reads in ((1, MEMBER), (1000, None)):

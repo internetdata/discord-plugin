@@ -5,20 +5,24 @@ import { Routes } from 'discord.js';
 export const VERSION = '1.0.2';
 export const USER_AGENT = `internetdata-discord/${VERSION}`;
 
+// The two kinds of proxy that a phone running a proxy app is seen as. The rest are servers, on whatever network.
+const PHONE_FLAGS = ['isResproxy', 'isMobproxy'];
+
 // Each signal a server can refuse, the flags that raise it, and how a message names it.
 const SIGNALS = {
     vpn: { flags: ['isVpn'], label: 'a VPN' },
     tor: { flags: ['isTor'], label: 'Tor' },
     relay: { flags: ['isRelay'], label: 'a privacy relay' },
-    proxy: { flags: ['isResproxy', 'isDcproxy', 'isIspproxy', 'isMobproxy', 'isPubproxy'], label: 'a proxy' },
+    proxy: { flags: ['isDcproxy', 'isIspproxy', 'isPubproxy', ...PHONE_FLAGS], label: 'a proxy' },
+    phoneproxy: { flags: PHONE_FLAGS, label: 'a proxy on a phone network' },
     hosting: { flags: ['isHosting'], label: 'a hosting network' },
     smtp: { flags: ['isSmtp'], label: 'a mail server' },
 };
 // Many addresses of iCloud Private Relay and company gateways are on hosting networks or seen in proxy pools as well, so
 // neither counts against a relay: `relay` alone says what becomes of its people.
-const NOT_FOR_RELAYS = new Set(['hosting', 'proxy']);
+const NOT_FOR_RELAYS = new Set(['hosting', 'proxy', 'phoneproxy']);
 // The ones a member can switch off. From anywhere else they have to connect another way.
-const SWITCHES_OFF = ['vpn', 'tor', 'relay', 'proxy'];
+const SWITCHES_OFF = ['vpn', 'tor', 'relay', 'proxy', 'phoneproxy'];
 
 // A relay (iCloud Private Relay, a browser's built-in proxy) is a privacy feature, not a way round a ban,
 // so it is allowed unless a server refuses it. So is hosting, where cloud desktops connect from.
@@ -89,6 +93,12 @@ export function readSettings(env) {
     };
 }
 
+// The address in one entry of X-Forwarded-For, which some proxies, Azure's Application Gateway among them, write with a
+// port, and an IPv6 one in brackets.
+export function withoutPort(entry) {
+    return entry.trim().replace(/^\[([^\]]*)\](?::\d+)?$/, '$1').replace(/^(\d+(?:\.\d+){3}):\d+$/, '$1');
+}
+
 // A link names one member and expires, signed so that nobody verifies someone else.
 export function makeLink({ publicUrl, secret }, userId, now = Date.now()) {
     const expires = now + LINK_TTL_MS;
@@ -108,12 +118,20 @@ function sign(secret, userId, expires) {
     return createHmac('sha256', secret).update(`${userId}.${expires}`).digest('base64url');
 }
 
+// Whether the answer raises a signal. A phone network puts thousands of people behind one address, and one phone with a
+// proxy app marks it for all of them, so there `proxy` leaves the two kinds a phone can be to `phoneproxy`.
+function raises(signal, result) {
+    if (result.isRelay && NOT_FOR_RELAYS.has(signal)) return false;
+    if (signal === 'phoneproxy' && !result.isCarrier) return false;
+    const elsewhere = signal === 'proxy' && result.isCarrier ? PHONE_FLAGS : [];
+    return SIGNALS[signal].flags.some((flag) => result[flag] === true && !elsewhere.includes(flag));
+}
+
 // What the answer comes to: refused for the first signal the server refuses, else for the member's country, network
 // or company. `unanswered` holds what the server refuses but the key isn't answered: that is unknown, never clean,
 // and refuses nobody. A bot whose operator vouches for the address, such as Googlebot, is never refused.
 export function decide(result, settings) {
-    const raised = (signal) => !(result.isRelay && NOT_FOR_RELAYS.has(signal))
-        && SIGNALS[signal].flags.some((flag) => result[flag] === true);
+    const raised = (signal) => raises(signal, result);
     const unanswered = settings.refuse
         .filter((signal) => SIGNALS[signal].flags.every((flag) => result[flag] === undefined))
         .map((signal) => SIGNALS[signal].label);
