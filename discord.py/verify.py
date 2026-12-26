@@ -33,7 +33,7 @@ SIGNALS = {
 # neither counts against a relay: `relay` alone says what becomes of its people.
 NOT_FOR_RELAYS = {"hosting", "proxy", "phoneproxy"}
 # The ones a member can switch off. From anywhere else they have to connect another way.
-SWITCHES_OFF = ("vpn", "tor", "relay", "proxy", "phoneproxy")
+SWITCHES_OFF = ("vpn", "tor", "relay", "proxy")
 
 # A relay (iCloud Private Relay, a browser's built-in proxy) is a privacy feature, not a way round a ban,
 # so it is allowed unless a server refuses it. So is hosting, where cloud desktops connect from.
@@ -194,7 +194,12 @@ def decide(result, settings):
         return any(getattr(result, flag) is True for flag in SIGNALS[signal][0] if flag not in elsewhere)
 
     refuse = settings["refuse"]
-    unanswered = [SIGNALS[s][1] for s in refuse if all(getattr(result, flag) is None for flag in SIGNALS[s][0])]
+    def unknown(signal):
+        if signal == "phoneproxy" and result.is_carrier is None:
+            return True
+        return all(getattr(result, flag) is None for flag in SIGNALS[signal][0])
+
+    unanswered = [SIGNALS[s][1] for s in refuse if unknown(s)]
     if settings["refuse_companies"] and result.company is None:
         unanswered.append("a company")
 

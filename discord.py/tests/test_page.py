@@ -54,6 +54,7 @@ ANSWERS = {
     "45.86.200.1": {**PAID, "is_ispproxy": True},
     "172.58.0.1": {**PAID, "is_carrier": True, "is_resproxy": True, "is_mobproxy": True},
     "172.58.0.2": {**PAID, "is_carrier": True, "is_mobproxy": True, "is_dcproxy": True},
+    "172.58.0.3": {**{flag: said for flag, said in PAID.items() if flag != "is_carrier"}, "is_resproxy": True},
     "81.88.36.1": {**PAID, "is_hosting": True, "is_smtp": True},
     "66.249.66.1": {
         **PAID, "is_hosting": True, "is_bot": True, "asn": GOOGLE, "bot": {"provider": "google", "verified": True},
@@ -231,6 +232,12 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(said, ["a VPN refuses nobody", "a proxy refuses nobody", "a company refuses nobody"])
         self.settings["refuse_networks"] = [7922]
         self.assertEqual((await self.open("73.15.1.2"))[0], 403)
+
+    async def test_phoneproxy_refuses_nobody_where_the_key_is_not_told_which_networks_are_phones(self):
+        self.settings["refuse"] = ("phoneproxy",)
+        with redirect_stdout(StringIO()) as log:
+            self.assertEqual((await self.open("172.58.0.3"))[0], 200)
+        self.assertTrue(log.getvalue().startswith("a proxy on a phone network refuses nobody"))
 
     async def test_address_a_member_writes_is_never_the_one_checked(self):
         self.assertEqual((await self.open("8.8.8.8, 45.83.91.1"))[0], 403)

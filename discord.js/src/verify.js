@@ -22,7 +22,7 @@ const SIGNALS = {
 // neither counts against a relay: `relay` alone says what becomes of its people.
 const NOT_FOR_RELAYS = new Set(['hosting', 'proxy', 'phoneproxy']);
 // The ones a member can switch off. From anywhere else they have to connect another way.
-const SWITCHES_OFF = ['vpn', 'tor', 'relay', 'proxy', 'phoneproxy'];
+const SWITCHES_OFF = ['vpn', 'tor', 'relay', 'proxy'];
 
 // A relay (iCloud Private Relay, a browser's built-in proxy) is a privacy feature, not a way round a ban,
 // so it is allowed unless a server refuses it. So is hosting, where cloud desktops connect from.
@@ -133,7 +133,8 @@ function raises(signal, result) {
 export function decide(result, settings) {
     const raised = (signal) => raises(signal, result);
     const unanswered = settings.refuse
-        .filter((signal) => SIGNALS[signal].flags.every((flag) => result[flag] === undefined))
+        .filter((signal) => SIGNALS[signal].flags.every((flag) => result[flag] === undefined)
+            || (signal === 'phoneproxy' && result.isCarrier === undefined))
         .map((signal) => SIGNALS[signal].label);
     if (settings.refuseCompanies.length && result.company === undefined) unanswered.push('a company');
 

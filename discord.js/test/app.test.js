@@ -35,6 +35,7 @@ const PAID = {
 const sweden = { ...FREE.location, continent: 'EU', continent_name: 'Europe', country: 'SE', country_name: 'Sweden' };
 const nowhere = { ...FREE.location, country: '', country_name: '' };
 const google = { ...FREE.asn, asn: 15169, name: 'Google LLC', domain: 'google.com' };
+const { is_carrier: _, ...NO_CARRIER } = PAID;
 const ANSWERS = {
     '8.8.8.8': PAID,
     '45.83.91.1': { ...PAID, is_vpn: true, vpn: { provider: 'nordvpn' } },
@@ -43,6 +44,7 @@ const ANSWERS = {
     '45.86.200.1': { ...PAID, is_ispproxy: true },
     '172.58.0.1': { ...PAID, is_carrier: true, is_resproxy: true, is_mobproxy: true },
     '172.58.0.2': { ...PAID, is_carrier: true, is_mobproxy: true, is_dcproxy: true },
+    '172.58.0.3': { ...NO_CARRIER, is_resproxy: true },
     '81.88.36.1': { ...PAID, is_hosting: true, is_smtp: true },
     '66.249.66.1': { ...PAID, is_hosting: true, is_bot: true, asn: google, bot: { provider: 'google', verified: true } },
     '194.71.11.1': { ...PAID, location: sweden },
@@ -232,6 +234,13 @@ test('what the key is not answered refuses nobody, and the log says so once', as
     assert.deepEqual(said, ['a VPN refuses nobody', 'a proxy refuses nobody', 'a company refuses nobody']);
     settings.refuseNetworks = [7922];
     assert.equal((await open('73.15.1.2')).status, 403);
+});
+
+test('phoneproxy refuses nobody where the key is not told which networks are phones\'', async (t) => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    settings.refuse = ['phoneproxy'];
+    assert.equal((await open('172.58.0.3')).status, 200);
+    assert.match(warn.mock.calls[0].arguments[0], /^a proxy on a phone network refuses nobody/);
 });
 
 test('settings are read as written, and one that can\'t be used stops the start', () => {
