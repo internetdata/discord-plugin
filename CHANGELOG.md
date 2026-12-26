@@ -2,6 +2,17 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.1.0 - 2026-12-26
+
+### Features
+
+- Verify a member whose carrier's address is marked as a residential or mobile proxy, which one phone running a proxy app does to everyone behind it, and tell the mod channel. `phoneproxy` in `INTERNETDATA_REFUSE` refuses them ([`a0c91aa`](https://github.com/internetdata/discord-plugin/commit/a0c91aa3f166636b3a83cc8df4b18197b85b4938)), ([`16e0793`](https://github.com/internetdata/discord-plugin/commit/16e07936cb788f9de35d6aada9d9b48f85ddd5f6))
+
+### Fixes
+
+- Check members behind a proxy that writes a port with each address in `X-Forwarded-For`, as Azure's Application Gateway does: they were verified unchecked ([`a0c91aa`](https://github.com/internetdata/discord-plugin/commit/a0c91aa3f166636b3a83cc8df4b18197b85b4938))
+- Take the InternetData libraries' newest versions: `@internetdata/internetdata` 3.9.0 and `internetdata-express` 2.0.15 for Node.js, and `internetdata` 3.7.0 for Python ([`a0c91aa`](https://github.com/internetdata/discord-plugin/commit/a0c91aa3f166636b3a83cc8df4b18197b85b4938))
+
 ## 1.0.2 - 2026-12-24
 
 ### Fixes

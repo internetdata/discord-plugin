@@ -13,7 +13,7 @@ import httpx
 from discord.http import handle_message_parameters
 
 # The example's own version, held to CHANGELOG.md's newest by check.sh. The User-Agent names it first.
-VERSION = "1.0.2"
+VERSION = "1.1.0"
 USER_AGENT = f"internetdata-discord/{VERSION}"
 
 # The two kinds of proxy that a phone running a proxy app is seen as. The rest are servers, on whatever network.

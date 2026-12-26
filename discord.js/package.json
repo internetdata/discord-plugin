@@ -1,6 +1,6 @@
 {
     "name": "internetdata-discord",
-    "version": "1.0.2",
+    "version": "1.1.0",
     "private": true,
     "description": "A Discord verification page that turns members away by VPN, proxy, Tor, country or network with the InternetData API.",
     "license": "MIT",
