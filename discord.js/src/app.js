@@ -1,6 +1,6 @@
 import express from 'express';
 import { internetdata } from 'internetdata-express';
-import { judge, LINK_TTL_MS, readLink, settle, withoutPort } from './verify.js';
+import { judge, LINK_TTL_MS, readLink, restore, settle, withoutPort } from './verify.js';
 
 // The verification page. Discord never shows a bot a member's address, so the member opens this page,
 // which sees it, looks it up, and has the bot grant the role or withhold it.
@@ -16,8 +16,7 @@ export function createApp({ settings, rest, client }) {
     });
 
     // What each link last came to, and the settling of it, so that reloading one doesn't flood the mod channel and two
-    // opens at once don't lose its message. The role is granted at every open, which Discord takes again: a member
-    // who left and rejoined has lost it, and holds the same link.
+    // opens at once don't lose its message.
     const settled = new Map();
     const forget = (link, entry) => {
         if (settled.get(link) === entry) settled.delete(link);
@@ -26,7 +25,7 @@ export function createApp({ settings, rest, client }) {
         const before = settled.get(link);
         if (before?.note === verdict.note) {
             if (await before.done) {
-                await settle(rest, settings, userId, verdict, false);
+                if (!verdict.refuse) await restore(rest, settings, userId, verdict);
                 return;
             }
             // Discord didn't take that open's message, so the first open to get here sends it, and any other waits on it.

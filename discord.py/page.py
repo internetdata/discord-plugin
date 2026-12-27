@@ -5,15 +5,14 @@ import asyncio
 
 from aiohttp import web
 
-from verify import LINK_TTL_S, client_address, judge, read_link, settle
+from verify import LINK_TTL_S, client_address, judge, read_link, restore, settle
 
 REFUSED_LINK = "This link has expired or isn't yours. Ask the bot for a new one."
 
 
 def create_app(settings, http, lookups):
     # What each link last came to, and the settling of it, so that reloading one doesn't flood the mod channel and two
-    # opens at once don't lose its message. The role is granted at every open, which Discord takes again: a member
-    # who left and rejoined has lost it, and holds the same link.
+    # opens at once don't lose its message.
     settled = {}
 
     def forget(link, entry):
@@ -25,7 +24,8 @@ def create_app(settings, http, lookups):
         # Shielded: a member who closes the page has still been verified.
         if before is not None and before[0] == verdict["note"]:
             if await asyncio.shield(before[1]):
-                await asyncio.shield(settle(http, settings, user_id, verdict, tell=False))
+                if not verdict["refuse"]:
+                    await asyncio.shield(restore(http, settings, user_id, verdict))
                 return
             # Discord didn't take that open's message, so the first open to get here sends it, and any other waits on it.
             forget(link, before)

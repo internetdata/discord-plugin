@@ -276,15 +276,13 @@ def judge(settings, result, error):
     return {"refuse": False, "note": f"verified, through {through}, which is allowed" if through else "verified"}
 
 
-async def settle(http, settings, user_id, verdict, tell=True):
-    """Grants the role or withholds it, and tells the mod channel either way, unless it has heard already.
+async def settle(http, settings, user_id, verdict):
+    """Grants the role or withholds it, and tells the mod channel either way.
     Answers whether the channel knows. The address itself is never posted: moderators see the verdict and what it
     rests on, not where the member is."""
     note = verdict["note"]
     if not verdict["refuse"]:
         await http.add_role(settings["guild_id"], user_id, settings["role_id"], reason=f"{USER_AGENT}: {note}")
-    if not tell:
-        return True
     try:
         message = handle_message_parameters(
             content=f"<@{user_id}> {note}", allowed_mentions=discord.AllowedMentions.none(),
@@ -295,3 +293,12 @@ async def settle(http, settings, user_id, verdict, tell=True):
         print(f"couldn't post to the mod channel: {err}")
         return False
     return True
+
+
+async def restore(http, settings, user_id, verdict):
+    """A link opened again after it verified the member. One who left and rejoined has lost the role and gets it back,
+    and so does one a moderator took it from, so the mod channel hears of it."""
+    member = await http.get_member(settings["guild_id"], user_id)
+    if str(settings["role_id"]) not in member["roles"]:
+        note = f"{verdict['note']} again by the same link: they had lost the role"
+        await settle(http, settings, user_id, {"refuse": False, "note": note})

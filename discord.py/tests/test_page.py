@@ -1,6 +1,7 @@
 import asyncio
 import ipaddress
 import itertools
+import json
 import time
 import unittest
 from contextlib import redirect_stdout
@@ -72,6 +73,7 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.calls = []
         self.api_down = False
+        self.roles = []
         self.role_fails = False
         self.post_fails = False
         self.link = make_link(SETTINGS, MEMBER, time.time() + next(self.links))
@@ -111,7 +113,12 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         self.calls.append({"method": request.method, "path": request.path, "body": body})
         if request.path.endswith("/users/@me"):
             return web.json_response({"id": "1", "username": "bot", "discriminator": "0", "avatar": None})
+        if request.method == "GET":
+            # discord.py reads a body as JSON only under this very type, which Discord sends, and never with a charset after it.
+            return web.Response(body=json.dumps({"roles": self.roles}), headers={"Content-Type": "application/json"})
         if request.method == "PUT":
+            if not self.role_fails:
+                self.roles = [str(SETTINGS["role_id"])]
             status = 403 if self.role_fails else 204
             self.role_fails = self.role_fails is True
             return web.Response(status=status)
@@ -256,10 +263,16 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len([c for c in self.calls if c["method"] == "POST"]), 2)
         self.assertIsNotNone(self.role_call())
 
-    async def test_member_who_left_and_rejoined_gets_the_role_again_from_the_same_link(self):
+    async def test_member_who_lost_the_role_gets_it_back_from_the_same_link_and_the_mod_channel_hears_it(self):
         self.assertEqual((await self.open("8.8.8.8"))[0], 200)
         self.assertEqual((await self.open("8.8.8.8"))[0], 200)
-        self.assertEqual([c["method"] for c in self.calls if c["method"] in ("PUT", "POST")], ["PUT", "POST", "PUT"])
+        writes = [c["method"] for c in self.calls if c["method"] in ("PUT", "POST")]
+        self.assertEqual(writes, ["PUT", "POST"], "a reload changes nothing")
+        self.roles = []
+        self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+        notes = [c["body"]["content"] for c in self.calls if c["method"] == "POST"]
+        again = f"<@{MEMBER}> verified again by the same link: they had lost the role"
+        self.assertEqual(notes, [f"<@{MEMBER}> verified", again])
 
     async def test_of_two_opens_at_once_a_refused_role_never_hides_the_other_from_the_moderators(self):
         self.role_fails = "once"

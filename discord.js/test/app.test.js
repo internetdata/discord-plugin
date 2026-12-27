@@ -53,6 +53,8 @@ const ANSWERS = {
 };
 
 let roleFails = false;
+// Who holds the role, as Discord keeps it.
+let roles = [];
 let postFails = false;
 let discord;
 let api;
@@ -79,8 +81,13 @@ before(async () => {
             calls.push({ method: req.method, path: req.url, body: body ? JSON.parse(body) : undefined });
             // Discord answers a role grant 204 with no body, and a message with the message.
             if (req.method === 'PUT') {
+                if (!roleFails) roles = [settings.roleId];
                 res.writeHead(roleFails ? 403 : 204).end();
                 roleFails = roleFails === 'once' ? false : roleFails;
+                return;
+            }
+            if (req.method === 'GET') {
+                res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ roles }));
                 return;
             }
             res.writeHead(postFails ? 403 : 200, { 'Content-Type': 'application/json' }).end('{"id":"1"}');
@@ -109,6 +116,7 @@ beforeEach(() => {
     calls = [];
     apiDown = false;
     roleFails = false;
+    roles = [];
     Object.assign(settings, RULES);
     link = makeLink(settings, MEMBER, Date.now() + (links += 1));
 });
@@ -285,11 +293,15 @@ test('reloading a link tells Discord nothing new, until the verdict changes', as
     assert.ok(roleCall());
 });
 
-test('a member who left and rejoined gets the role again from the same link', async () => {
+test('a member who lost the role gets it back from the same link, and the mod channel hears it', async () => {
     assert.equal((await open('8.8.8.8')).status, 200);
+    assert.equal((await open('8.8.8.8')).status, 200);
+    assert.equal(calls.filter((c) => c.method === 'PUT').length, 1, 'a reload changes nothing');
+    roles = [];
     assert.equal((await open('8.8.8.8')).status, 200);
     assert.equal(calls.filter((c) => c.method === 'PUT').length, 2);
-    assert.equal(calls.filter((c) => c.path === modPath).length, 1);
+    const notes = calls.filter((c) => c.path === modPath).map((c) => c.body.content);
+    assert.deepEqual(notes, [`<@${MEMBER}> verified`, `<@${MEMBER}> verified again by the same link: they had lost the role`]);
 });
 
 test('of two opens at once, one whose role Discord refuses never hides the other from the moderators', async () => {
