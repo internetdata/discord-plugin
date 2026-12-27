@@ -2,6 +2,14 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.1.1 - 2026-12-27
+
+### Fixes
+
+- Tell the mod channel when a member gets the role back by opening their link again. A role a moderator took away inside the link's 15 minutes used to come back with no message ([`4f24152`](https://github.com/internetdata/discord-plugin/commit/4f24152f8dcda2621eae734f50e5e5feb5a4b00a)), ([`5691b85`](https://github.com/internetdata/discord-plugin/commit/5691b85ea6b77eb6b29032b1d0579374794dc1a3))
+- discord.js: refuse to start on a `TRUST_PROXY` range of every address in IPv6's spelling, such as `::ffff:10.0.0.5/96`, which let a member choose the address looked up ([`5691b85`](https://github.com/internetdata/discord-plugin/commit/5691b85ea6b77eb6b29032b1d0579374794dc1a3))
+- Take the InternetData libraries' newest versions: `@internetdata/internetdata` 3.9.1 for Node.js and `internetdata` 3.7.1 for Python ([`4f24152`](https://github.com/internetdata/discord-plugin/commit/4f24152f8dcda2621eae734f50e5e5feb5a4b00a))
+
 ## 1.1.0 - 2026-12-26
 
 ### Features
