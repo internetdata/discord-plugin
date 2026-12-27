@@ -24,8 +24,9 @@ def create_app(settings, http, lookups):
         # Shielded: a member who closes the page has still been verified.
         if before is not None and before[0] == verdict["note"]:
             if await asyncio.shield(before[1]):
-                if not verdict["refuse"]:
-                    await asyncio.shield(restore(http, settings, user_id, verdict))
+                # A message Discord didn't take is sent again at the next open, as a first one's is.
+                if not verdict["refuse"] and not await asyncio.shield(restore(http, settings, user_id, verdict)):
+                    forget(link, before)
                 return
             # Discord didn't take that open's message, so the first open to get here sends it, and any other waits on it.
             forget(link, before)

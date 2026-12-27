@@ -274,6 +274,15 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         again = f"<@{MEMBER}> verified again by the same link: they had lost the role"
         self.assertEqual(notes, [f"<@{MEMBER}> verified", again])
 
+    async def test_the_mod_channel_hears_of_a_role_given_back_though_discord_did_not_take_the_first_message_of_it(self):
+        self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+        self.roles = []
+        self.post_fails = "once"
+        with redirect_stdout(StringIO()):
+            for _ in range(3):
+                self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+        self.assertEqual(len([c for c in self.calls if c["method"] == "POST"]), 3)
+
     async def test_of_two_opens_at_once_a_refused_role_never_hides_the_other_from_the_moderators(self):
         self.role_fails = "once"
         with redirect_stdout(StringIO()):

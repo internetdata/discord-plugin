@@ -312,6 +312,24 @@ test('of two opens at once, one whose role Discord refuses never hides the other
     assert.equal(calls.filter((c) => c.path === modPath).length, 1);
 });
 
+test('the mod channel hears of a role given back, though Discord didn\'t take the first message of it', async () => {
+    assert.equal((await open('8.8.8.8')).status, 200);
+    roles = [];
+    postFails = 'once';
+    assert.equal((await open('8.8.8.8')).status, 200);
+    assert.equal((await open('8.8.8.8')).status, 200);
+    assert.equal(calls.filter((c) => c.path === modPath).length, 3);
+    assert.equal((await open('8.8.8.8')).status, 200);
+    assert.equal(calls.filter((c) => c.path === modPath).length, 3);
+});
+
+test('a TRUST_PROXY of every address stops the start, in IPv6\'s spelling too', () => {
+    for (const trustProxy of ['::ffff:10.0.0.5/96', '0.0.0.0/1, 128.0.0.0/1']) {
+        assert.throws(() => createApp({ settings: { ...settings, trustProxy } }), /every address/, trustProxy);
+    }
+    createApp({ settings: { ...settings, trustProxy: 'loopback, 172.17.0.1/16, 2001:db8::1/64' }, client: new InternetData({ apiKey: 'test' }) });
+});
+
 test('a message the mod channel didn\'t take is sent again at the next open', async () => {
     postFails = true;
     assert.equal((await open('8.8.8.8')).status, 200);

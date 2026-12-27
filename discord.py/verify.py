@@ -297,8 +297,10 @@ async def settle(http, settings, user_id, verdict):
 
 async def restore(http, settings, user_id, verdict):
     """A link opened again after it verified the member. One who left and rejoined has lost the role and gets it back,
-    and so does one a moderator took it from, so the mod channel hears of it."""
+    and so does one a moderator took it from, so the mod channel hears of it. Answers whether it did, or had nothing to
+    hear."""
     member = await http.get_member(settings["guild_id"], user_id)
-    if str(settings["role_id"]) not in member["roles"]:
-        note = f"{verdict['note']} again by the same link: they had lost the role"
-        await settle(http, settings, user_id, {"refuse": False, "note": note})
+    if str(settings["role_id"]) in member["roles"]:
+        return True
+    note = f"{verdict['note']} again by the same link: they had lost the role"
+    return await settle(http, settings, user_id, {"refuse": False, "note": note})

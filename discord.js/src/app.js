@@ -9,6 +9,12 @@ export function createApp({ settings, rest, client }) {
     // Only the proxies settings.trustProxy names may say where a member connects from, through
     // X-Forwarded-For: a member's own copy of that header is never read.
     app.set('trust proxy', settings.trustProxy ?? 'loopback');
+    // One address from each half of IPv4, which only a range of every address holds: Express refuses 0.0.0.0/0 and takes
+    // ::ffff:0.0.0.0/96, the same in IPv6's spelling.
+    const trusts = app.get('trust proxy fn');
+    if (trusts('8.8.8.8', 0) && trusts('203.0.113.1', 0)) {
+        throw new Error('TRUST_PROXY is every address, so a member could choose the one looked up');
+    }
     app.use((req, res, next) => {
         const forwarded = req.headers['x-forwarded-for'];
         if (forwarded) req.headers['x-forwarded-for'] = forwarded.split(',').map(withoutPort).join(', ');
@@ -25,7 +31,8 @@ export function createApp({ settings, rest, client }) {
         const before = settled.get(link);
         if (before?.note === verdict.note) {
             if (await before.done) {
-                if (!verdict.refuse) await restore(rest, settings, userId, verdict);
+                // A message Discord didn't take is sent again at the next open, as a first one's is.
+                if (!verdict.refuse && !await restore(rest, settings, userId, verdict)) forget(link, before);
                 return;
             }
             // Discord didn't take that open's message, so the first open to get here sends it, and any other waits on it.
