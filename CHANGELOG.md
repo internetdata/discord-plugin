@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.1.4 - 2026-12-28
+
+### Fixes
+
+- Tell the mod channel when a link gives a role back, even if Discord answered with an error or the member's next try is refused. That message could go missing ([`20476f1`](https://github.com/internetdata/discord-plugin/commit/20476f1852a56c3e4184e193d8ee44aeabbedc63), [`302d9b1`](https://github.com/internetdata/discord-plugin/commit/302d9b1ea2b40b1c2dee611e0d82e16e9a1e2c03))
+- Settle one try of a link at a time, so two at once can't tell the mod channel the same thing twice ([`20476f1`](https://github.com/internetdata/discord-plugin/commit/20476f1852a56c3e4184e193d8ee44aeabbedc63))
+
 ## 1.1.3 - 2026-12-28
 
 ### Fixes
