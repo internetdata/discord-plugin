@@ -235,9 +235,10 @@ export async function settle(rest, settings, userId, { refuse, note }) {
 }
 
 // A link opened again after it verified the member. One who left and rejoined has lost the role and gets it back, and so
-// does one a moderator took it from, so the mod channel hears of it. Answers whether it did, or had nothing to hear.
-export async function restore(rest, settings, userId, { note }) {
+// does one a moderator took it from, so the mod channel hears of it. Answers whether it did, or had nothing to hear. `owed`
+// is a message of an earlier open that Discord didn't take.
+export async function restore(rest, settings, userId, { note }, owed = false) {
     const member = await rest.get(Routes.guildMember(settings.guildId, userId));
-    return member.roles.includes(settings.roleId)
+    return (!owed && member.roles.includes(settings.roleId))
         || settle(rest, settings, userId, { refuse: false, note: `${note} again by the same link: they had lost the role` });
 }

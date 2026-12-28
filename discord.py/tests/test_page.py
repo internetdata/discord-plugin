@@ -286,7 +286,9 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         with redirect_stdout(StringIO()):
             for _ in range(3):
                 self.assertEqual((await self.open("8.8.8.8"))[0], 200)
-        self.assertEqual(len([c for c in self.calls if c["method"] == "POST"]), 3)
+        posts = [c["body"]["content"] for c in self.calls if c["method"] == "POST"]
+        self.assertEqual(len(posts), 3)
+        self.assertTrue(posts[-1].endswith("again by the same link: they had lost the role"), posts[-1])
 
     async def test_of_two_opens_at_once_a_refused_role_never_hides_the_other_from_the_moderators(self):
         self.role_fails = "once"
@@ -369,6 +371,8 @@ class SettingsTest(unittest.TestCase):
             ({"TRUST_PROXY": "localhost"}, "TRUST_PROXY takes loopback, addresses and ranges"),
             ({"TRUST_PROXY": "172.17.0.1/0"}, "172.17.0.1/0 is every address"),
             ({"TRUST_PROXY": "::ffff:10.0.0.5/96"}, "is every address"),
+            ({"TRUST_PROXY": "0.0.0.0/1, 128.0.0.0/1"}, "is every address"),
+            ({"TRUST_PROXY": "loopback, 2000::/3"}, "is every address"),
             ({"INTERNETDATA_REFUSE": "vpns"}, "INTERNETDATA_REFUSE names vpns; it takes vpn, tor"),
             ({"INTERNETDATA_REFUSE_COUNTRIES": "Cuba"}, "INTERNETDATA_REFUSE_COUNTRIES names Cuba"),
             ({"INTERNETDATA_REFUSE_NETWORKS": "M247"}, "INTERNETDATA_REFUSE_NETWORKS names M247"),

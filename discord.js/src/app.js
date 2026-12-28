@@ -2,6 +2,8 @@ import express from 'express';
 import { internetdata } from 'internetdata-express';
 import { judge, LINK_TTL_MS, readLink, restore, settle, withoutPort } from './verify.js';
 
+const FAR_APART = [['8.8.8.8', '203.0.113.1'], ['2001:4860::1', '2600::1', '2a00::1']];
+
 // The verification page. Discord never shows a bot a member's address, so the member opens this page,
 // which sees it, looks it up, and has the bot grant the role or withhold it.
 export function createApp({ settings, rest, client }) {
@@ -9,10 +11,10 @@ export function createApp({ settings, rest, client }) {
     // Only the proxies settings.trustProxy names may say where a member connects from, through
     // X-Forwarded-For: a member's own copy of that header is never read.
     app.set('trust proxy', settings.trustProxy ?? 'loopback');
-    // One address from each half of IPv4, which only a range of every address holds: Express refuses 0.0.0.0/0 and takes
-    // ::ffff:0.0.0.0/96, the same in IPv6's spelling.
+    // Addresses far apart, which only ranges of the whole internet hold together: Express refuses 0.0.0.0/0 and takes
+    // ::ffff:0.0.0.0/96, the same in IPv6's spelling, and two halves.
     const trusts = app.get('trust proxy fn');
-    if (trusts('8.8.8.8', 0) && trusts('203.0.113.1', 0)) {
+    if (FAR_APART.some((addresses) => addresses.every((address) => trusts(address, 0)))) {
         throw new Error('TRUST_PROXY is every address, so a member could choose the one looked up');
     }
     app.use((req, res, next) => {
@@ -31,8 +33,10 @@ export function createApp({ settings, rest, client }) {
         const before = settled.get(link);
         if (before?.note === verdict.note) {
             if (await before.done) {
-                // A message Discord didn't take is sent again at the next open, as a first one's is.
-                if (!verdict.refuse && !await restore(rest, settings, userId, verdict)) forget(link, before);
+                // One Discord didn't take, of a role given back, is sent again at the next open.
+                const owed = before.owed;
+                before.owed = false;
+                if (!verdict.refuse && !await restore(rest, settings, userId, verdict, owed)) before.owed = true;
                 return;
             }
             // Discord didn't take that open's message, so the first open to get here sends it, and any other waits on it.
