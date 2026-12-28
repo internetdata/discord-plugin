@@ -45,6 +45,7 @@ const ANSWERS = {
     '172.58.0.1': { ...PAID, is_carrier: true, is_resproxy: true, is_mobproxy: true },
     '172.58.0.2': { ...PAID, is_carrier: true, is_mobproxy: true, is_dcproxy: true },
     '172.58.0.3': { ...NO_CARRIER, is_resproxy: true },
+    '172.58.0.4': NO_CARRIER,
     '81.88.36.1': { ...PAID, is_hosting: true, is_smtp: true },
     '66.249.66.1': { ...PAID, is_hosting: true, is_bot: true, asn: google, bot: { provider: 'google', verified: true } },
     '194.71.11.1': { ...PAID, location: sweden },
@@ -189,6 +190,9 @@ test('an address that a proxy writes with its port is looked up without it', asy
         assert.equal((await open(written)).status, 403, written);
         assert.match(calls.find((c) => c.method === 'LOOKUP').ip, /^(::ffff:)?45\.83\.91\.1$/);
     }
+    calls = [];
+    await open('8.8.8.8, []:0');
+    assert.match(modPost().body.content, /verified unchecked/, 'an entry with no address never gives way to the one before it');
 });
 
 test('hosting and mail servers are refused only when a server says so, and never a relay with them', async () => {
@@ -249,6 +253,8 @@ test('phoneproxy refuses nobody where the key is not told which networks are pho
     settings.refuse = ['phoneproxy'];
     assert.equal((await open('172.58.0.3')).status, 200);
     assert.match(warn.mock.calls[0].arguments[0], /^a proxy on a phone network refuses nobody/);
+    assert.equal((await open('172.58.0.4')).status, 200);
+    assert.equal(warn.mock.callCount(), 1, 'nor needs to, with no such proxy seen');
 });
 
 test('settings are read as written, and one that can\'t be used stops the start', () => {

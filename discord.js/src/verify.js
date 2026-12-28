@@ -96,7 +96,7 @@ export function readSettings(env) {
 // The address in one entry of X-Forwarded-For, which some proxies, Azure's Application Gateway among them, write with a
 // port, and an IPv6 one in brackets.
 export function withoutPort(entry) {
-    return entry.trim().replace(/^\[([^\]]*)\](?::\d+)?$/, '$1').replace(/^(\d+(?:\.\d+){3}):\d+$/, '$1');
+    return entry.trim().replace(/^\[([^\]\s]+)\](?::\d+)?$/, '$1').replace(/^(\d+(?:\.\d+){3}):\d+$/, '$1');
 }
 
 // A link names one member and expires, signed so that nobody verifies someone else.
@@ -127,14 +127,21 @@ function raises(signal, result) {
     return SIGNALS[signal].flags.some((flag) => result[flag] === true && !elsewhere.includes(flag));
 }
 
+// Whether the answer can't speak for a signal. A phone's proxy needs the phone networks too, unless the answer says that no
+// such proxy was seen.
+function isUnknown(signal, result) {
+    const { flags } = SIGNALS[signal];
+    return flags.every((flag) => result[flag] === undefined)
+        || (signal === 'phoneproxy' && result.isCarrier === undefined && flags.some((flag) => result[flag] !== false));
+}
+
 // What the answer comes to: refused for the first signal the server refuses, else for the member's country, network
 // or company. `unanswered` holds what the server refuses but the key isn't answered: that is unknown, never clean,
 // and refuses nobody. A bot whose operator vouches for the address, such as Googlebot, is never refused.
 export function decide(result, settings) {
     const raised = (signal) => raises(signal, result);
     const unanswered = settings.refuse
-        .filter((signal) => SIGNALS[signal].flags.every((flag) => result[flag] === undefined)
-            || (signal === 'phoneproxy' && result.isCarrier === undefined))
+        .filter((signal) => isUnknown(signal, result))
         .map((signal) => SIGNALS[signal].label);
     if (settings.refuseCompanies.length && result.company === undefined) unanswered.push('a company');
 

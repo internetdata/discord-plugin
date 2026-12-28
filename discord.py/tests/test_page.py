@@ -47,6 +47,7 @@ PAID = {
 SWEDEN = {**FREE["location"], "continent": "EU", "continent_name": "Europe", "country": "SE", "country_name": "Sweden"}
 NOWHERE = {**FREE["location"], "country": "", "country_name": ""}
 GOOGLE = {**FREE["asn"], "asn": 15169, "name": "Google LLC", "domain": "google.com"}
+NO_CARRIER = {flag: said for flag, said in PAID.items() if flag != "is_carrier"}
 ANSWERS = {
     "8.8.8.8": PAID,
     "45.83.91.1": {**PAID, "is_vpn": True, "vpn": {"provider": "nordvpn"}},
@@ -55,7 +56,8 @@ ANSWERS = {
     "45.86.200.1": {**PAID, "is_ispproxy": True},
     "172.58.0.1": {**PAID, "is_carrier": True, "is_resproxy": True, "is_mobproxy": True},
     "172.58.0.2": {**PAID, "is_carrier": True, "is_mobproxy": True, "is_dcproxy": True},
-    "172.58.0.3": {**{flag: said for flag, said in PAID.items() if flag != "is_carrier"}, "is_resproxy": True},
+    "172.58.0.3": {**NO_CARRIER, "is_resproxy": True},
+    "172.58.0.4": NO_CARRIER,
     "81.88.36.1": {**PAID, "is_hosting": True, "is_smtp": True},
     "66.249.66.1": {
         **PAID, "is_hosting": True, "is_bot": True, "asn": GOOGLE, "bot": {"provider": "google", "verified": True},
@@ -245,6 +247,9 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         with redirect_stdout(StringIO()) as log:
             self.assertEqual((await self.open("172.58.0.3"))[0], 200)
         self.assertTrue(log.getvalue().startswith("a proxy on a phone network refuses nobody"))
+        with redirect_stdout(StringIO()) as log:
+            self.assertEqual((await self.open("172.58.0.4"))[0], 200)
+        self.assertEqual(log.getvalue(), "", "nor needs to, with no such proxy seen")
 
     async def test_address_a_member_writes_is_never_the_one_checked(self):
         self.assertEqual((await self.open("8.8.8.8, 45.83.91.1"))[0], 403)
@@ -383,6 +388,7 @@ class BotTest(unittest.TestCase):
         self.assertEqual(client_address("127.0.0.1", "::ffff:8.8.8.8", trusted), "8.8.8.8")
         self.assertEqual(client_address("::ffff:127.0.0.1", "", trusted), "127.0.0.1")
         self.assertEqual(client_address("127.0.0.1", "8.8.8.8:52110, 10.0.0.5:443", trusted), "8.8.8.8")
+        self.assertIsNone(client_address("127.0.0.1", "8.8.8.8, []:0", trusted))
         self.assertEqual(client_address("127.0.0.1", "[2001:db8::1]:52110", trusted), "2001:db8::1")
         self.assertIsNone(client_address("127.0.0.1", "[]", trusted))
 
