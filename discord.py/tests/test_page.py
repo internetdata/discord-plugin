@@ -19,6 +19,7 @@ from page import create_app
 from verify import VERSION, NamedTransport, _sign, client_address, make_link, read_link, read_settings
 
 MEMBER = 123456789012345678
+GIVEN_BACK = f"<@{MEMBER}> verified again by the same link: they had lost the role"
 SETTINGS = {
     "guild_id": 111111111111111111, "role_id": 222222222222222222, "mod_channel_id": 333333333333333333,
     "secret": "test-secret", "public_url": "http://page", "refuse": ("vpn", "tor", "proxy"),
@@ -119,7 +120,8 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
             # discord.py reads a body as JSON only under this very type, which Discord sends, and never with a charset after it.
             return web.Response(body=json.dumps({"roles": self.roles}), headers={"Content-Type": "application/json"})
         if request.method == "PUT":
-            if not self.role_fails:
+            # "applied": Discord gives the role and still answers with an error.
+            if not self.role_fails or self.role_fails == "applied":
                 self.roles = [str(SETTINGS["role_id"])]
             status = 403 if self.role_fails else 204
             self.role_fails = self.role_fails is True
@@ -289,6 +291,39 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         posts = [c["body"]["content"] for c in self.calls if c["method"] == "POST"]
         self.assertEqual(len(posts), 3)
         self.assertTrue(posts[-1].endswith("again by the same link: they had lost the role"), posts[-1])
+
+    def notes(self):
+        return [c["body"]["content"] for c in self.calls if c["method"] == "POST"]
+
+    async def test_a_role_given_back_by_a_call_that_answered_with_an_error_is_still_told(self):
+        self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+        self.roles = []
+        self.role_fails = "applied"
+        with redirect_stdout(StringIO()):
+            self.assertEqual((await self.open("8.8.8.8"))[0], 502)
+        self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+        self.assertEqual(self.notes(), [f"<@{MEMBER}> verified", GIVEN_BACK])
+
+    async def test_an_untold_role_given_back_is_told_at_the_next_open_whatever_that_one_comes_to(self):
+        self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+        self.roles = []
+        self.post_fails = "once"
+        with redirect_stdout(StringIO()):
+            self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+        for _ in range(2):
+            self.assertEqual((await self.open("45.83.91.1"))[0], 403)
+        self.assertEqual(self.notes()[:3], [f"<@{MEMBER}> verified", GIVEN_BACK, GIVEN_BACK])
+        self.assertEqual(len(self.notes()), 4, "the refusal is told once, after it")
+
+    async def test_a_role_discord_goes_on_refusing_is_never_told_as_given_back(self):
+        self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+        self.roles = []
+        self.role_fails = True
+        with redirect_stdout(StringIO()):
+            for _ in range(2):
+                self.assertEqual((await self.open("8.8.8.8"))[0], 502)
+        self.assertEqual((await self.open("45.83.91.1"))[0], 403)
+        self.assertNotIn(GIVEN_BACK, self.notes())
 
     async def test_of_two_opens_at_once_a_refused_role_never_hides_the_other_from_the_moderators(self):
         self.role_fails = "once"

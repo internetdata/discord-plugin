@@ -283,12 +283,26 @@ def judge(settings, result, error):
 
 
 async def settle(http, settings, user_id, verdict):
-    """Grants the role or withholds it, and tells the mod channel either way.
-    Answers whether the channel knows. The address itself is never posted: moderators see the verdict and what it
-    rests on, not where the member is."""
-    note = verdict["note"]
+    """Grants the role or withholds it, and tells the mod channel either way. Answers whether the channel knows."""
     if not verdict["refuse"]:
-        await http.add_role(settings["guild_id"], user_id, settings["role_id"], reason=f"{USER_AGENT}: {note}")
+        await grant(http, settings, user_id, verdict["note"])
+    return await tell(http, settings, user_id, verdict["note"])
+
+
+async def grant(http, settings, user_id, note):
+    await http.add_role(settings["guild_id"], user_id, settings["role_id"], reason=f"{USER_AGENT}: {note}")
+
+
+async def holds_role(http, settings, user_id):
+    """Whether the member holds the role. One who left and rejoined has lost it, and so has one a moderator took it
+    from."""
+    member = await http.get_member(settings["guild_id"], user_id)
+    return str(settings["role_id"]) in member["roles"]
+
+
+async def tell(http, settings, user_id, note):
+    """Posts a note about a member to the mod channel, and answers whether Discord took it. The address itself is never
+    posted: moderators see the verdict and what it rests on, not where the member is."""
     try:
         message = handle_message_parameters(
             content=f"<@{user_id}> {note}", allowed_mentions=discord.AllowedMentions.none(),
@@ -299,14 +313,3 @@ async def settle(http, settings, user_id, verdict):
         print(f"couldn't post to the mod channel: {err}")
         return False
     return True
-
-
-async def restore(http, settings, user_id, verdict, owed=False):
-    """A link opened again after it verified the member. One who left and rejoined has lost the role and gets it back,
-    and so does one a moderator took it from, so the mod channel hears of it. Answers whether it did, or had nothing to
-    hear. `owed` is a message of an earlier open that Discord didn't take."""
-    member = await http.get_member(settings["guild_id"], user_id)
-    if not owed and str(settings["role_id"]) in member["roles"]:
-        return True
-    note = f"{verdict['note']} again by the same link: they had lost the role"
-    return await settle(http, settings, user_id, {"refuse": False, "note": note})

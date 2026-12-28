@@ -82,9 +82,10 @@ before(async () => {
             calls.push({ method: req.method, path: req.url, body: body ? JSON.parse(body) : undefined });
             // Discord answers a role grant 204 with no body, and a message with the message.
             if (req.method === 'PUT') {
-                if (!roleFails) roles = [settings.roleId];
+                // 'applied': Discord gives the role and still answers with an error.
+                if (!roleFails || roleFails === 'applied') roles = [settings.roleId];
                 res.writeHead(roleFails ? 403 : 204).end();
-                roleFails = roleFails === 'once' ? false : roleFails;
+                roleFails = roleFails === 'once' || roleFails === 'applied' ? false : roleFails;
                 return;
             }
             if (req.method === 'GET') {
@@ -136,6 +137,9 @@ function open(ip, opened = link) {
 const roleCall = () => calls.find((c) => c.method === 'PUT');
 const modPath = `/api/v10/channels/${settings.modChannelId}/messages`;
 const modPost = () => calls.find((c) => c.method === 'POST' && c.path === modPath);
+
+const GIVEN_BACK = `<@${MEMBER}> verified again by the same link: they had lost the role`;
+const notes = () => calls.filter((c) => c.path === modPath).map((c) => c.body.content);
 
 test('a clean address gets the role, and the mod channel hears it', async () => {
     const { status, text } = await open('8.8.8.8');
@@ -328,6 +332,34 @@ test('the mod channel hears of a role given back, though Discord didn\'t take th
     assert.match(calls.filter((c) => c.path === modPath).at(-1).body.content, /verified again by the same link: they had lost the role$/);
     assert.equal((await open('8.8.8.8')).status, 200);
     assert.equal(calls.filter((c) => c.path === modPath).length, 3);
+});
+
+test('a role given back by a call that answered with an error is still told', async () => {
+    assert.equal((await open('8.8.8.8')).status, 200);
+    roles = [];
+    roleFails = 'applied';
+    assert.equal((await open('8.8.8.8')).status, 502);
+    assert.equal((await open('8.8.8.8')).status, 200);
+    assert.deepEqual(notes(), [`<@${MEMBER}> verified`, GIVEN_BACK]);
+});
+
+test('an untold role given back is told at the next open, whatever that one comes to', async () => {
+    assert.equal((await open('8.8.8.8')).status, 200);
+    roles = [];
+    postFails = 'once';
+    assert.equal((await open('8.8.8.8')).status, 200);
+    for (let i = 0; i < 2; i += 1) assert.equal((await open('45.83.91.1')).status, 403);
+    assert.deepEqual(notes().slice(0, 3), [`<@${MEMBER}> verified`, GIVEN_BACK, GIVEN_BACK]);
+    assert.equal(notes().length, 4, 'the refusal is told once, after it');
+});
+
+test('a role Discord goes on refusing is never told as given back', async () => {
+    assert.equal((await open('8.8.8.8')).status, 200);
+    roles = [];
+    roleFails = true;
+    for (let i = 0; i < 2; i += 1) assert.equal((await open('8.8.8.8')).status, 502);
+    assert.equal((await open('45.83.91.1')).status, 403);
+    assert.equal(notes().includes(GIVEN_BACK), false);
 });
 
 test('a TRUST_PROXY of every address stops the start, in IPv6\'s spelling too', () => {
