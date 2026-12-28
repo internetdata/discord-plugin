@@ -2,6 +2,15 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.1.2 - 2026-12-28
+
+### Fixes
+
+- discord.js: never look up the address in front of an entry of `X-Forwarded-For` that names nobody, since a member can write that one ([`c64412c`](https://github.com/internetdata/discord-plugin/commit/c64412c287934bf1d7c2d56af6f161b2d5b5d6a4))
+- Refuse to start on a `TRUST_PROXY` that adds up to all of IPv4 or IPv6, such as `0.0.0.0/1, 128.0.0.0/1` in discord.py. A member could then choose the address looked up ([`36d71a9`](https://github.com/internetdata/discord-plugin/commit/36d71a9981fd1e0418c71b61c16d18387a88538d))
+- Stop saying that `phoneproxy` refuses nobody when the answer shows no such proxy ([`c64412c`](https://github.com/internetdata/discord-plugin/commit/c64412c287934bf1d7c2d56af6f161b2d5b5d6a4))
+- Tell the mod channel that a member got a lost role back, when Discord didn't take that message the first time. The next one said "verified" alone ([`36d71a9`](https://github.com/internetdata/discord-plugin/commit/36d71a9981fd1e0418c71b61c16d18387a88538d))
+
 ## 1.1.1 - 2026-12-27
 
 ### Fixes
