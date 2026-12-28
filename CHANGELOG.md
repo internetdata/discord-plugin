@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.1.3 - 2026-12-28
+
+### Fixes
+
+- Take the InternetData libraries' newest versions: `@internetdata/internetdata` 3.10.0 for Node.js and `internetdata` 3.8.0 for Python ([`2dc22e2`](https://github.com/internetdata/discord-plugin/commit/2dc22e2a9e1a6bcc8dbbb4e9ee1b8772ab90e16b))
+
 ## 1.1.2 - 2026-12-28
 
 ### Fixes
