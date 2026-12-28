@@ -79,6 +79,8 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         self.roles = []
         self.role_fails = False
         self.post_fails = False
+        # Whether Discord won't say what the member holds, as for one who left.
+        self.member_fails = False
         self.link = make_link(SETTINGS, MEMBER, time.time() + next(self.links))
         # A stand-in for Discord's REST API, recording each call. It answers a role grant 204 with no
         # body, as Discord does, and a message with the message.
@@ -118,7 +120,8 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
             return web.json_response({"id": "1", "username": "bot", "discriminator": "0", "avatar": None})
         if request.method == "GET":
             # discord.py reads a body as JSON only under this very type, which Discord sends, and never with a charset after it.
-            return web.Response(body=json.dumps({"roles": self.roles}), headers={"Content-Type": "application/json"})
+            return web.Response(body=json.dumps({"roles": self.roles}), status=404 if self.member_fails else 200,
+                                headers={"Content-Type": "application/json"})
         if request.method == "PUT":
             # "applied": Discord gives the role and still answers with an error.
             if not self.role_fails or self.role_fails == "applied":
@@ -324,6 +327,26 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await self.open("8.8.8.8"))[0], 502)
         self.assertEqual((await self.open("45.83.91.1"))[0], 403)
         self.assertNotIn(GIVEN_BACK, self.notes())
+
+    async def test_a_refusal_is_told_though_discord_will_not_say_what_the_member_holds(self):
+        self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+        self.roles = []
+        self.post_fails = "once"
+        with redirect_stdout(StringIO()):
+            self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+        self.member_fails = True
+        self.assertEqual((await self.open("45.83.91.1"))[0], 403)
+        self.assertIn("refused: connected through a VPN", self.notes()[-1])
+
+    async def test_a_role_the_link_did_not_give_is_never_told_as_given_back(self):
+        self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+        self.roles = []
+        self.role_fails = "once"
+        with redirect_stdout(StringIO()):
+            self.assertEqual((await self.open("8.8.8.8"))[0], 502)
+        self.roles = [str(SETTINGS["role_id"])]
+        self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+        self.assertEqual(self.notes(), [f"<@{MEMBER}> verified"])
 
     async def test_of_two_opens_at_once_a_refused_role_never_hides_the_other_from_the_moderators(self):
         self.role_fails = "once"

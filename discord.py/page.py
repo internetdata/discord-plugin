@@ -23,13 +23,29 @@ def create_app(settings, http, lookups):
         async with state["lock"]:
             await settle_in_turn(state, user_id, verdict)
 
+    async def holds_if_known(user_id):
+        try:
+            return await holds_role(http, settings, user_id)
+        except Exception:
+            return False
+
     async def settle_in_turn(state, user_id, verdict):
         again = state["told"] == verdict["note"] and not verdict["refuse"]
-        held = (again or state["owed"] is not None) and await holds_role(http, settings, user_id)
+        if again:
+            held = await holds_role(http, settings, user_id)
+        else:
+            # This open goes on without knowing: its own message is the one that matters.
+            held = state["owed"] is not None and await holds_if_known(user_id)
         if again and not held:
-            # Owed before the grant, which Discord may apply and still answer with an error.
-            state["owed"] = f"{verdict['note']} again by the same link: they had lost the role"
-            await grant(http, settings, user_id, verdict["note"])
+            owed = f"{verdict['note']} again by the same link: they had lost the role"
+            try:
+                await grant(http, settings, user_id, verdict["note"])
+            except Exception:
+                # Discord may give the role and still answer with an error, so then the member is asked after.
+                if await holds_if_known(user_id):
+                    state["owed"] = owed
+                raise
+            state["owed"] = owed
         # Told whatever this open comes to, but never of a role the member didn't get.
         if state["owed"] is not None and (held or again) and await tell(http, settings, user_id, state["owed"]):
             state["owed"] = None

@@ -38,11 +38,16 @@ export function createApp({ settings, rest, client }) {
     };
     const settleInTurn = async (state, userId, verdict) => {
         const again = state.told === verdict.note && !verdict.refuse;
-        const held = (again || state.owed !== undefined) && await holdsRole(rest, settings, userId);
+        const holds = () => holdsRole(rest, settings, userId);
+        // An open that comes to another verdict goes on without knowing: its own message is the one that matters.
+        const held = again ? await holds() : state.owed !== undefined && await holds().catch(() => false);
         if (again && !held) {
-            // Owed before the grant, which Discord may apply and still answer with an error.
-            state.owed = `${verdict.note} again by the same link: they had lost the role`;
-            await grant(rest, settings, userId, verdict.note);
+            const failed = await grant(rest, settings, userId, verdict.note).then(() => undefined, (err) => err);
+            // Discord may give the role and still answer with an error, so then the member is asked after.
+            if (!failed || await holds().catch(() => false)) {
+                state.owed = `${verdict.note} again by the same link: they had lost the role`;
+            }
+            if (failed) throw failed;
         }
         // Told whatever this open comes to, but never of a role the member didn't get.
         if (state.owed !== undefined && (held || again) && await tell(rest, settings, userId, state.owed)) {

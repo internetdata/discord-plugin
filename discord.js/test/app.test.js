@@ -54,6 +54,8 @@ const ANSWERS = {
 };
 
 let roleFails = false;
+// Whether Discord won't say what the member holds, as for one who left.
+let memberFails = false;
 // Who holds the role, as Discord keeps it.
 let roles = [];
 let postFails = false;
@@ -89,7 +91,7 @@ before(async () => {
                 return;
             }
             if (req.method === 'GET') {
-                res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ roles }));
+                res.writeHead(memberFails ? 404 : 200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ roles }));
                 return;
             }
             res.writeHead(postFails ? 403 : 200, { 'Content-Type': 'application/json' }).end('{"id":"1"}');
@@ -115,6 +117,7 @@ before(async () => {
 
 after(() => [discord, api, page].forEach((server) => server.close()));
 beforeEach(() => {
+    memberFails = false;
     calls = [];
     apiDown = false;
     roleFails = false;
@@ -360,6 +363,26 @@ test('a role Discord goes on refusing is never told as given back', async () => 
     for (let i = 0; i < 2; i += 1) assert.equal((await open('8.8.8.8')).status, 502);
     assert.equal((await open('45.83.91.1')).status, 403);
     assert.equal(notes().includes(GIVEN_BACK), false);
+});
+
+test('a refusal is told though Discord won\'t say what the member holds', async () => {
+    assert.equal((await open('8.8.8.8')).status, 200);
+    roles = [];
+    postFails = 'once';
+    assert.equal((await open('8.8.8.8')).status, 200);
+    memberFails = true;
+    assert.equal((await open('45.83.91.1')).status, 403);
+    assert.match(notes().at(-1), /refused: connected through a VPN/);
+});
+
+test('a role the link didn\'t give is never told as given back', async () => {
+    assert.equal((await open('8.8.8.8')).status, 200);
+    roles = [];
+    roleFails = 'once';
+    assert.equal((await open('8.8.8.8')).status, 502);
+    roles = [settings.roleId];
+    assert.equal((await open('8.8.8.8')).status, 200);
+    assert.deepEqual(notes(), [`<@${MEMBER}> verified`]);
 });
 
 test('a TRUST_PROXY of every address stops the start, in IPv6\'s spelling too', () => {
