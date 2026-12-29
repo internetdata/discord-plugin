@@ -303,8 +303,7 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         self.roles = []
         self.role_fails = "applied"
         with redirect_stdout(StringIO()):
-            self.assertEqual((await self.open("8.8.8.8"))[0], 502)
-        self.assertEqual((await self.open("8.8.8.8"))[0], 200)
+            self.assertEqual((await self.open("8.8.8.8"))[0], 200)
         self.assertEqual(self.notes(), [f"<@{MEMBER}> verified", GIVEN_BACK])
 
     async def test_an_untold_role_given_back_is_told_at_the_next_open_whatever_that_one_comes_to(self):
@@ -328,7 +327,7 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.open("45.83.91.1"))[0], 403)
         self.assertNotIn(GIVEN_BACK, self.notes())
 
-    async def test_a_refusal_is_told_though_discord_will_not_say_what_the_member_holds(self):
+    async def test_a_role_given_back_and_a_refusal_are_both_told_though_discord_will_not_say_what_the_member_holds(self):
         self.assertEqual((await self.open("8.8.8.8"))[0], 200)
         self.roles = []
         self.post_fails = "once"
@@ -336,6 +335,7 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.open("8.8.8.8"))[0], 200)
         self.member_fails = True
         self.assertEqual((await self.open("45.83.91.1"))[0], 403)
+        self.assertEqual(self.notes()[:3], [f"<@{MEMBER}> verified", GIVEN_BACK, GIVEN_BACK])
         self.assertIn("refused: connected through a VPN", self.notes()[-1])
 
     async def test_a_role_the_link_did_not_give_is_never_told_as_given_back(self):

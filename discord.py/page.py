@@ -31,23 +31,16 @@ def create_app(settings, http, lookups):
 
     async def settle_in_turn(state, user_id, verdict):
         again = state["told"] == verdict["note"] and not verdict["refuse"]
-        if again:
-            held = await holds_role(http, settings, user_id)
-        else:
-            # This open goes on without knowing: its own message is the one that matters.
-            held = state["owed"] is not None and await holds_if_known(user_id)
-        if again and not held:
-            owed = f"{verdict['note']} again by the same link: they had lost the role"
+        if again and not await holds_role(http, settings, user_id):
             try:
                 await grant(http, settings, user_id, verdict["note"])
             except Exception:
                 # Discord may give the role and still answer with an error, so then the member is asked after.
-                if await holds_if_known(user_id):
-                    state["owed"] = owed
-                raise
-            state["owed"] = owed
-        # Told whatever this open comes to, but never of a role the member didn't get.
-        if state["owed"] is not None and (held or again) and await tell(http, settings, user_id, state["owed"]):
+                if not await holds_if_known(user_id):
+                    raise
+            state["owed"] = f"{verdict['note']} again by the same link: they had lost the role"
+        # Owed only for a role the member got, so it's told whatever this open comes to.
+        if state["owed"] is not None and await tell(http, settings, user_id, state["owed"]):
             state["owed"] = None
         if state["told"] != verdict["note"]:
             # A message Discord didn't take is sent again at the next open.
