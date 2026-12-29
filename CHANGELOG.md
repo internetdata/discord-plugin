@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.1.5 - 2026-12-29
+
+### Fixes
+
+- Let a member in at once when Discord gives the role back and still answers with an error. The page told them it had failed, though they had the role ([`240ac39`](https://github.com/internetdata/discord-plugin/commit/240ac398df3f0df66cef1972b3d57566b0227cea))
+- Tell the mod channel of a role given back even when Discord won't say what the member holds. That message could go missing if their next try was refused ([`240ac39`](https://github.com/internetdata/discord-plugin/commit/240ac398df3f0df66cef1972b3d57566b0227cea))
+
 ## 1.1.4 - 2026-12-28
 
 ### Fixes
