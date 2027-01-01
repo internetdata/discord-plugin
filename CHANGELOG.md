@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.1.7 - 2027-01-01
+
+### Fixes
+
+- Let in a public proxy on a mobile carrier's IP address by default, as a residential or mobile proxy there already was. Thousands of phones share the address, and one in nine public proxies is on one. The mod channel is told of each. To keep refusing them, add `phoneproxy` to `INTERNETDATA_REFUSE` ([`1fd7598`](https://github.com/internetdata/discord-plugin/commit/1fd759864613d698043d3f7dcd76810a8f423374))
+- Take `ws` 8.23.4, which fixes two ways to stall the Node.js bot's connection to Discord ([`fb97e95`](https://github.com/internetdata/discord-plugin/commit/fb97e95dd90749d577aa674ad74cd11dd9671971))
+
 ## 1.1.6 - 2026-12-31
 
 ### Fixes

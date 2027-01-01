@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Routes } from 'discord.js';
 
 // The example's own version, held to CHANGELOG.md's newest by check.sh. The User-Agent names it first.
-export const VERSION = '1.1.6';
+export const VERSION = '1.1.7';
 export const USER_AGENT = `internetdata-discord/${VERSION}`;
 
 // The kinds of proxy a phone network's own address is listed as, by an app on one phone or a public proxy behind it.
