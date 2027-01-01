@@ -46,6 +46,7 @@ const ANSWERS = {
     '172.58.0.2': { ...PAID, is_carrier: true, is_mobproxy: true, is_dcproxy: true },
     '172.58.0.3': { ...NO_CARRIER, is_resproxy: true },
     '172.58.0.4': NO_CARRIER,
+    '172.58.0.5': { ...PAID, is_carrier: true, is_pubproxy: true },
     '81.88.36.1': { ...PAID, is_hosting: true, is_smtp: true },
     '66.249.66.1': { ...PAID, is_hosting: true, is_bot: true, asn: google, bot: { provider: 'google', verified: true } },
     '194.71.11.1': { ...PAID, location: sweden },
@@ -184,8 +185,10 @@ test('an ISP proxy is a proxy', async () => {
 test('a phone network\'s proxy is refused only as phoneproxy, a proxy server there by default', async () => {
     assert.equal((await open('172.58.0.1')).status, 200);
     assert.match(modPost().body.content, /verified, through a proxy on a phone network, which is allowed$/);
+    assert.equal((await open('172.58.0.5')).status, 200, 'a public proxy there');
     assert.equal((await open('172.58.0.2')).status, 403);
     settings.refuse = ['phoneproxy'];
+    assert.equal((await open('172.58.0.5')).status, 403);
     calls = [];
     assert.equal((await open('172.58.0.1')).status, 403);
     assert.match(modPost().body.content, /refused: connected through a proxy on a phone network$/);

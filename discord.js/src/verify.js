@@ -5,15 +5,16 @@ import { Routes } from 'discord.js';
 export const VERSION = '1.1.6';
 export const USER_AGENT = `internetdata-discord/${VERSION}`;
 
-// The two kinds of proxy that a phone running a proxy app is seen as. The rest are servers, on whatever network.
-const PHONE_FLAGS = ['isResproxy', 'isMobproxy'];
+// The kinds of proxy a phone network's own address is listed as, by an app on one phone or a public proxy behind it.
+// A datacenter or ISP proxy is a server on whatever network.
+const PHONE_FLAGS = ['isResproxy', 'isMobproxy', 'isPubproxy'];
 
 // Each signal a server can refuse, the flags that raise it, and how a message names it.
 const SIGNALS = {
     vpn: { flags: ['isVpn'], label: 'a VPN' },
     tor: { flags: ['isTor'], label: 'Tor' },
     relay: { flags: ['isRelay'], label: 'a privacy relay' },
-    proxy: { flags: ['isDcproxy', 'isIspproxy', 'isPubproxy', ...PHONE_FLAGS], label: 'a proxy' },
+    proxy: { flags: ['isDcproxy', 'isIspproxy', ...PHONE_FLAGS], label: 'a proxy' },
     phoneproxy: { flags: PHONE_FLAGS, label: 'a proxy on a phone network' },
     hosting: { flags: ['isHosting'], label: 'a hosting network' },
     smtp: { flags: ['isSmtp'], label: 'a mail server' },
@@ -119,7 +120,7 @@ function sign(secret, userId, expires) {
 }
 
 // Whether the answer raises a signal. A phone network puts thousands of people behind one address, and one phone with a
-// proxy app marks it for all of them, so there `proxy` leaves the two kinds a phone can be to `phoneproxy`.
+// proxy app marks it for all of them, so there `proxy` leaves those kinds to `phoneproxy`.
 function raises(signal, result) {
     if (result.isRelay && NOT_FOR_RELAYS.has(signal)) return false;
     if (signal === 'phoneproxy' && !result.isCarrier) return false;

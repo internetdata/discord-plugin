@@ -58,7 +58,7 @@ Each is a line in `.env`.
 - A member presses Verify and gets a link only they can see. It works for them alone, for 15 minutes.
 - A refused member sees why, such as "You're connected through a VPN. Turn it off, then open your link again."
 - A relay, like iCloud Private Relay or a browser's built-in one, is a privacy feature rather than a way around a ban, so it's allowed unless you add `relay`, even where its address is also seen in a proxy pool. So are hosting networks, where cloud desktops connect from, unless you add `hosting`.
-- A carrier puts thousands of phones behind one address, and a single one running a proxy app marks it for all of them. So there, a residential or mobile proxy verifies the member and tells the mod channel. Add `phoneproxy` to refuse those too, ordinary people on that carrier included. Other proxies are servers and stay refused.
+- A carrier puts thousands of phones behind one address, and a single one running a proxy app, or a public proxy, marks it for all of them. So there, a residential, mobile or public proxy verifies the member and tells the mod channel. Add `phoneproxy` to refuse those too, ordinary people on that carrier included. Datacenter and ISP proxies are servers and stay refused.
 - The mod channel gets each verdict and what it rests on: a VPN's provider, or the network or company on your list. It never gets the member's address or their country.
 - What your key isn't answered refuses nobody, and the log says so once. Nor is anyone refused for a country that isn't known.
 - When the InternetData API doesn't answer within 2.5 seconds, or answers with an error, the member is verified and the mod channel says the check didn't run: a lookup never locks people out.

@@ -59,6 +59,7 @@ ANSWERS = {
     "172.58.0.2": {**PAID, "is_carrier": True, "is_mobproxy": True, "is_dcproxy": True},
     "172.58.0.3": {**NO_CARRIER, "is_resproxy": True},
     "172.58.0.4": NO_CARRIER,
+    "172.58.0.5": {**PAID, "is_carrier": True, "is_pubproxy": True},
     "81.88.36.1": {**PAID, "is_hosting": True, "is_smtp": True},
     "66.249.66.1": {
         **PAID, "is_hosting": True, "is_bot": True, "asn": GOOGLE, "bot": {"provider": "google", "verified": True},
@@ -191,8 +192,10 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.open("172.58.0.1"))[0], 200)
         allowed = "verified, through a proxy on a phone network, which is allowed"
         self.assertTrue(self.mod_post()["body"]["content"].endswith(allowed))
+        self.assertEqual((await self.open("172.58.0.5"))[0], 200)
         self.assertEqual((await self.open("172.58.0.2"))[0], 403)
         self.settings["refuse"] = ("phoneproxy",)
+        self.assertEqual((await self.open("172.58.0.5"))[0], 403)
         self.calls.clear()
         self.assertEqual((await self.open("172.58.0.1"))[0], 403)
         self.assertTrue(self.mod_post()["body"]["content"].endswith("connected through a proxy on a phone network"))

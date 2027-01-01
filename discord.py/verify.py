@@ -16,15 +16,16 @@ from discord.http import handle_message_parameters
 VERSION = "1.1.6"
 USER_AGENT = f"internetdata-discord/{VERSION}"
 
-# The two kinds of proxy that a phone running a proxy app is seen as. The rest are servers, on whatever network.
-PHONE_FLAGS = ("is_resproxy", "is_mobproxy")
+# The kinds of proxy a phone network's own address is listed as, by an app on one phone or a public proxy behind it.
+# A datacenter or ISP proxy is a server on whatever network.
+PHONE_FLAGS = ("is_resproxy", "is_mobproxy", "is_pubproxy")
 
 # Each signal a server can refuse, the flags that raise it, and how a message names it.
 SIGNALS = {
     "vpn": (("is_vpn",), "a VPN"),
     "tor": (("is_tor",), "Tor"),
     "relay": (("is_relay",), "a privacy relay"),
-    "proxy": (("is_dcproxy", "is_ispproxy", "is_pubproxy", *PHONE_FLAGS), "a proxy"),
+    "proxy": (("is_dcproxy", "is_ispproxy", *PHONE_FLAGS), "a proxy"),
     "phoneproxy": (PHONE_FLAGS, "a proxy on a phone network"),
     "hosting": (("is_hosting",), "a hosting network"),
     "smtp": (("is_smtp",), "a mail server"),
@@ -188,7 +189,7 @@ def decide(result, settings):
     refused."""
 
     # A phone network puts thousands of people behind one address, and one phone with a proxy app marks it for all of
-    # them, so there `proxy` leaves the two kinds a phone can be to `phoneproxy`.
+    # them, so there `proxy` leaves those kinds to `phoneproxy`.
     def raised(signal):
         if result.is_relay and signal in NOT_FOR_RELAYS:
             return False
