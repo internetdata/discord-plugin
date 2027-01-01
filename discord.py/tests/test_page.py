@@ -195,10 +195,10 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.open("172.58.0.5"))[0], 200)
         self.assertEqual((await self.open("172.58.0.2"))[0], 403)
         self.settings["refuse"] = ("phoneproxy",)
-        self.assertEqual((await self.open("172.58.0.5"))[0], 403)
         self.calls.clear()
         self.assertEqual((await self.open("172.58.0.1"))[0], 403)
         self.assertTrue(self.mod_post()["body"]["content"].endswith("connected through a proxy on a phone network"))
+        self.assertEqual((await self.open("172.58.0.5"))[0], 403)
 
     async def test_hosting_and_mail_servers_are_refused_only_when_a_server_says_so_and_never_a_relay_with_them(self):
         self.assertEqual((await self.open("81.88.36.1"))[0], 200)

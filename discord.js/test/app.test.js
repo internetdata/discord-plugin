@@ -188,10 +188,10 @@ test('a phone network\'s proxy is refused only as phoneproxy, a proxy server the
     assert.equal((await open('172.58.0.5')).status, 200, 'a public proxy there');
     assert.equal((await open('172.58.0.2')).status, 403);
     settings.refuse = ['phoneproxy'];
-    assert.equal((await open('172.58.0.5')).status, 403);
     calls = [];
     assert.equal((await open('172.58.0.1')).status, 403);
     assert.match(modPost().body.content, /refused: connected through a proxy on a phone network$/);
+    assert.equal((await open('172.58.0.5')).status, 403);
 });
 
 test('an address that a proxy writes with its port is looked up without it', async () => {
